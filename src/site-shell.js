@@ -4,14 +4,22 @@
   const host=document.getElementById('site-home');
   const root=host.attachShadow({mode:'open'});
   const style=document.createElement('link');
-  style.rel='stylesheet';style.href='src/home.css?v=20261128-site';
+  style.rel='stylesheet';style.href='src/home.css?v=20261201-account-name';
   root.append(style,document.getElementById('site-home-template').content.cloneNode(true));
   const visible=()=>document.documentElement.dataset.siteView==='home';
   let starting=false;
   const homeScroll=()=>root.querySelector('#home-content');
   function updateAccount(){
     const button=root.querySelector('[data-open-account]');
-    button.textContent=cloudState.user?'账号':'登录';
+    const user=cloudState.user;
+    // Use this account's profile, even while the editor displays a sample draft.
+    const profile=user&&activeStorageScope===accountScope(user.id)?loadStoredAuthorProfile():null;
+    const metadata=user?.user_metadata||{};
+    const name=[profile?.displayName,metadata.full_name,metadata.name,metadata.user_name,user?.email?.split('@')[0]]
+      .map(value=>String(value||'').trim()).find(Boolean)||'已登录';
+    button.textContent=user?name:'登录';
+    button.setAttribute('aria-label',user?`当前账号：${name}，管理或切换账号`:'登录 / 注册');
+    if(user)button.title=name;else button.removeAttribute('title');
     button.hidden=LOCAL_DEPLOYMENT_MODE;
   }
   function showHome(){
