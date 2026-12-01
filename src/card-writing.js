@@ -85,6 +85,14 @@
     for(const token of item.line){
       const width=glyphWidth(measure,token,item.style);
       if(Number.isFinite(token.sourceStart))points.push({offset:token.sourceStart,x});
+      // Wrapping keeps Latin words together, but editing needs a caret stop
+      // inside them. Measure prefixes in the token's original font without
+      // changing the renderer's word wrapping or letter spacing.
+      if(Number.isFinite(token.sourceStart)&&token.sourceEnd-token.sourceStart===token.text.length){
+        for(const segment of graphemeSegments(token.text)){
+          if(segment.end<token.text.length)points.push({offset:token.sourceStart+segment.end,x:x+measure.measureText(token.text.slice(0,segment.end)).width});
+        }
+      }
       x+=width;
       if(Number.isFinite(token.sourceEnd))points.push({offset:token.sourceEnd,x});
       x+=tokenLetterSpacing(token,item.style);
