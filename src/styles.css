@@ -2558,6 +2558,39 @@ body.export-busy {
   transform: translateY(-50%);
 }
 
+.article-spacing-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.article-spacing-grid label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: var(--control-bg);
+  font-size: 12px;
+}
+
+.article-spacing-grid input[type="number"] {
+  width: 48px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 0 0 4px;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .article-preview {
   width: min(520px, 100%);
   min-height: 820px;
@@ -2602,6 +2635,14 @@ body.export-busy {
 .article-preview figure,
 .article-table-wrap {
   margin: 0 0 24px;
+}
+
+.article-preview figure {
+  margin: 0 0 var(--article-image-gap-bottom, 14px);
+}
+
+.article-preview :is(h1, h2, h3, p, blockquote, ul, pre, .article-table-wrap):has(+ figure) {
+  margin-bottom: var(--article-image-gap-top, 14px);
 }
 
 .article-preview h1 {

@@ -35,10 +35,10 @@
     <meta name="twitter:description" content="一份 Markdown，排成小红书图文卡片或公众号长文。实况照片在浏览器本地合成，生成过程不上传原视频。" />
     <meta name="twitter:image" content="https://fawen.fun/brand/og-image.png" />
     <meta name="twitter:creator" content="@iamcora13" />
-    <link rel="stylesheet" href="src/styles.css?v=20261126-export-names" />
+    <link rel="stylesheet" href="src/styles.css?v=20261216-image-spacing-controls" />
   <style>#obsidianImportMenu>summary.obsidian-direct-entry{width:auto;min-width:110px;gap:6px;padding-inline:9px;white-space:nowrap}.obsidian-logo-box{display:grid;place-items:center;width:28px;height:28px;overflow:visible;flex-shrink:0}.obsidian-entry-icon{width:30px;height:30px;max-width:none;object-fit:contain}</style><style>@media(pointer:coarse){.onboarding-actions button,.onboarding-action-button{min-height:44px;min-width:44px;}}@media(prefers-reduced-motion:reduce){.onboarding-focus{transition:none}}.preview-entry-bar{display:flex;align-items:center;justify-content:space-between;padding:5px 18px;border-bottom:1px solid var(--line);background:var(--paper);font-size:12px;gap:12px}.preview-entry-bar a{color:var(--ink);text-decoration:none}.preview-creation-switch{display:flex;gap:4px;padding:3px;border-radius:7px;background:var(--soft)}.preview-creation-switch>*{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:5px;min-height:36px}.preview-creation-switch .is-active{background:var(--ink);color:var(--paper)}body{grid-template-rows:auto minmax(0,1fr) auto}@media(max-width:620px){.preview-entry-bar{padding-inline:12px}.preview-entry-bar>small{display:none}.preview-creation-switch>*{min-height:44px;padding-inline:9px}}.preview-history-tools{display:flex;align-items:center;gap:4px;padding-left:6px;margin-left:3px;border-left:1px solid var(--line)}</style><link rel="stylesheet" href="src/toolbar-layout.css?v=20261128-site">
 <link rel="stylesheet" href="src/card-writing.css?v=20261128-site">
-<link rel="stylesheet" href="src/workspace-layout.css?v=20261128-draft-entry"><script>(()=>{const p=new URLSearchParams(location.search),a=new URLSearchParams(location.hash.slice(1));const home=/^#(home|intro|about)$/.test(location.hash);const workspace=p.get('mode')==='local'||(!home&&(p.has('workspace')||p.has('tour')||p.has('experience')||p.has('reset')||p.has('code')||a.has('access_token')||location.hash==='#workspace'));document.documentElement.dataset.siteView=workspace?'workspace':'home';})();</script><link rel="stylesheet" href="src/site-shell.css?v=20261128-site"></head>
+<link rel="stylesheet" href="src/workspace-layout.css?v=20261216-image-spacing-controls"><script>(()=>{const p=new URLSearchParams(location.search),a=new URLSearchParams(location.hash.slice(1));const home=/^#(home|intro|about)$/.test(location.hash);const workspace=p.get('mode')==='local'||(!home&&(p.has('workspace')||p.has('tour')||p.has('experience')||p.has('reset')||p.has('code')||a.has('access_token')||location.hash==='#workspace'));document.documentElement.dataset.siteView=workspace?'workspace':'home';})();</script><link rel="stylesheet" href="src/site-shell.css?v=20261128-site"></head>
   <body class="entry-choice-pending history-disabled"><section id="site-home" aria-label="写了就发网站介绍"></section><template id="site-home-template"><div id="home-app" data-page="home" data-intro-tab="writing" data-demo-mode="classic">
   <header class="site-header">
     <div class="header-inner">
@@ -464,6 +464,14 @@
                     图片最大高
                     <input id="imageHeightInput" type="number" min="220" max="1048" value="1048" />
                   </label>
+                  <label>
+                    上间距
+                    <input id="imageMarginTopInput" type="number" min="0" max="120" step="1" value="16" />
+                  </label>
+                  <label>
+                    下间距
+                    <input id="imageMarginBottomInput" type="number" min="0" max="120" step="1" value="16" />
+                  </label>
                 </div>
               </div>
             </details><div class="preview-history-tools" role="group" aria-label="编辑历史"><button type="button" id="previewUndoBtn" class="tool-button" aria-label="撤销" title="撤销"><i data-lucide="undo-2"></i></button><button type="button" id="previewRedoBtn" class="tool-button" aria-label="重做" title="重做"><i data-lucide="redo-2"></i></button></div>
@@ -546,6 +554,19 @@
                 <button type="button" class="article-color" data-article-color="#ef4444" style="--swatch:#ef4444">活力橘</button>
                 <button type="button" class="article-color" data-article-color="#7c3aed" style="--swatch:#7c3aed">薰衣紫</button>
                 <button type="button" class="article-color" data-article-color="#111827" style="--swatch:#111827">石墨黑</button>
+              </div>
+            </section>
+            <section class="article-image-spacing">
+              <h3>图片间距</h3>
+              <div class="article-spacing-grid">
+                <label class="toolbar-layout-field">
+                  上间距
+                  <input id="articleImageMarginTopInput" type="number" min="0" max="80" step="1" value="14" />
+                </label>
+                <label class="toolbar-layout-field">
+                  下间距
+                  <input id="articleImageMarginBottomInput" type="number" min="0" max="80" step="1" value="14" />
+                </label>
               </div>
             </section>
           </aside>
@@ -1511,7 +1532,7 @@
         document.write('<script src="src/supabase.js?v=20261005-migration-zip"><\/script>');
       }
     </script>
-    <script src="src/site-shell.js?v=20261201-account-avatar"></script><script src="src/app.js?v=20261128-site"></script>
+    <script src="src/site-shell.js?v=20261201-account-avatar"></script><script src="src/app.js?v=20261216-image-spacing-controls"></script>
 <script src="src/toolbar-layout.js?v=20261128-site"></script>
-  <script src="src/avatar-upload.js?v=20261128-site"></script><script src="src/card-writing.js?v=20261201-caret-boundaries"></script><script src="src/workspace-layout.js?v=20261128-draft-entry"></script><script src="src/home.js?v=20261128-site"></script></body>
+  <script src="src/avatar-upload.js?v=20261128-site"></script><script src="src/card-writing.js?v=20261201-caret-boundaries"></script><script src="src/workspace-layout.js?v=20261216-image-spacing-controls"></script><script src="src/home.js?v=20261128-site"></script></body>
 </html>

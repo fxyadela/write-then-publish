@@ -55,16 +55,20 @@
   topbarActions.prepend(els.copyWechat);
 
   const rail=document.createElement('aside');rail.className='reference-style-rail';rail.setAttribute('aria-label','样式设置');
-  rail.innerHTML='<header><h2>卡片样式</h2><div><button type="button" class="reference-reset" aria-label="重置样式" title="重置样式"><i data-lucide="rotate-ccw" aria-hidden="true"></i></button><button type="button" class="reference-close-style" aria-label="关闭样式面板"><i data-lucide="x" aria-hidden="true"></i></button></div></header><div class="reference-rail-scroll"><div class="reference-card-settings"><section class="reference-author"><h3>作者信息</h3></section><section class="reference-typography"><h3>文字</h3><div></div></section><section class="reference-ratio"><h3>卡片比例</h3><span>3:4</span></section><section class="reference-background"><h3>主题色 <span>纯白</span></h3><div class="reference-swatches"></div></section><section class="reference-advanced"><h3>其他样式</h3><div></div></section></div><div class="reference-article-settings"></div><footer></footer></div>';
+  rail.innerHTML='<header><h2>卡片样式</h2><div><button type="button" class="reference-reset" aria-label="重置样式" title="重置样式"><i data-lucide="rotate-ccw" aria-hidden="true"></i></button><button type="button" class="reference-close-style" aria-label="关闭样式面板"><i data-lucide="x" aria-hidden="true"></i></button></div></header><div class="reference-rail-scroll"><div class="reference-card-settings"><section class="reference-author"><h3>作者信息</h3></section><section class="reference-typography"><h3>文字</h3><div></div></section><section class="reference-image-spacing"><h3>图片间距</h3><div></div></section><section class="reference-ratio"><h3>卡片比例</h3><span>3:4</span></section><section class="reference-background"><h3>主题色 <span>纯白</span></h3><div class="reference-swatches"></div></section><section class="reference-advanced"><h3>其他样式</h3><div></div></section></div><div class="reference-article-settings"></div><footer></footer></div>';
   workspace.append(rail);
   rail.querySelector('.reference-author').append(document.querySelector('.profile-inline'),document.querySelector('.preview-avatar-setting'));
   for(const id of ['fontSizeInput','lineHeightInput']) rail.querySelector('.reference-typography>div').append(document.getElementById(id).closest('label'));
+  for(const id of ['imageMarginTopInput','imageMarginBottomInput']) {
+    const field=document.getElementById(id)?.closest('label');
+    if(field){field.classList.add('toolbar-layout-field');rail.querySelector('.reference-image-spacing>div').append(field);}
+  }
   for(const id of ['textColorInput','accentColorInput','bgColorInput','zhFontInput','enFontInput','imageHeightInput']) rail.querySelector('.reference-advanced>div').append(document.getElementById(id).closest('label'));
   // All settings now live in the rail; remove the empty toolbar entry.
   document.querySelector('.settings-menu').remove();
   rail.querySelector('.reference-article-settings').append(els.articleSettings,els.syncWechat);
   const articleSections=[...els.articleSettings.children];
-  els.articleSettings.append(articleSections[0],articleSections[3],articleSections[1],articleSections[2]);
+  els.articleSettings.append(articleSections[0],articleSections[3],articleSections[1],articleSections[2],...articleSections.slice(4));
   els.articleSettings.querySelectorAll('[data-article-color]').forEach(button=>{button.setAttribute('aria-label',button.textContent.trim());button.title=button.textContent.trim();});
   els.copyWechat.setAttribute('aria-label','复制公众号格式');
   rail.querySelector('footer').append(credit);
@@ -152,9 +156,12 @@
   rail.querySelector('.reference-reset').addEventListener('click',()=>{
     if(state.appMode==='article'){
       for(const selector of ['[data-article-theme="classic"]','[data-article-font="sans"]','[data-article-size="normal"]','[data-article-color="#0f766e"]'])document.querySelector(selector).click();
+      if(els.articleImageMarginTop)els.articleImageMarginTop.value=String(DEFAULT_ARTICLE_IMAGE_MARGIN_TOP);
+      if(els.articleImageMarginBottom)els.articleImageMarginBottom.value=String(DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM);
+      els.articleImageMarginTop?.dispatchEvent(new Event('input',{bubbles:true}));
     }else{
-      const defaults={fontSizeInput:String(DEFAULT_CARD_FONT_SIZE),lineHeightInput:'1.85',textColorInput:'#202938',accentColorInput:'#2563eb',bgColorInput:'#ffffff',zhFontInput:'zh-system',enFontInput:'en-system',imageHeightInput:'1048'};
-      for(const [id,value] of Object.entries(defaults))document.getElementById(id).value=value;
+      const defaults={fontSizeInput:String(DEFAULT_CARD_FONT_SIZE),lineHeightInput:'1.85',imageMarginTopInput:String(DEFAULT_CARD_IMAGE_MARGIN_TOP),imageMarginBottomInput:String(DEFAULT_CARD_IMAGE_MARGIN_BOTTOM),textColorInput:'#202938',accentColorInput:'#2563eb',bgColorInput:'#ffffff',zhFontInput:'zh-system',enFontInput:'en-system',imageHeightInput:'1048'};
+      for(const [id,value] of Object.entries(defaults)){const node=document.getElementById(id);if(node)node.value=value;}
       els.fontSize.dispatchEvent(new Event('input',{bubbles:true}));
     }
   });
@@ -193,7 +200,7 @@
     rail.querySelector('.reference-background h3 span').textContent=name;
     rail.querySelectorAll('[data-card-background]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.cardBackground===color)));
     const readOnly=isBuiltInProjectId(state.currentProjectId);
-    rail.querySelectorAll('.reference-card-settings input,.reference-card-settings select,.reference-card-settings button').forEach(control=>{
+    rail.querySelectorAll('.reference-card-settings input,.reference-card-settings select,.reference-card-settings button,.reference-article-settings input').forEach(control=>{
       control.disabled=readOnly||(control===els.headerModeToggle&&article);
       control.setAttribute('aria-disabled',String(control.disabled));
       if(control.disabled){

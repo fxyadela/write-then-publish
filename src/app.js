@@ -10,6 +10,10 @@ const LIVE_PAGE_HEIGHT = 1440;
 const CARD_SIDE_PADDING = 42;
 const CARD_CONTENT_WIDTH = CANVAS_WIDTH - CARD_SIDE_PADDING * 2;
 const CARD_MAX_IMAGE_HEIGHT = CANVAS_HEIGHT - CARD_SIDE_PADDING - 62;
+const DEFAULT_CARD_IMAGE_MARGIN_TOP = 16;
+const DEFAULT_CARD_IMAGE_MARGIN_BOTTOM = 16;
+const DEFAULT_ARTICLE_IMAGE_MARGIN_TOP = 14;
+const DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM = 14;
 const DEFAULT_CARD_FONT_SIZE = 35;
 const DEFAULT_CARD_LINE_HEIGHT = 1.85;
 const UNDERLINE_GAP = 15;
@@ -347,6 +351,10 @@ const els = {
   zhFont: $("#zhFontInput"),
   enFont: $("#enFontInput"),
   imageHeight: $("#imageHeightInput"),
+  imageMarginTop: $("#imageMarginTopInput"),
+  imageMarginBottom: $("#imageMarginBottomInput"),
+  articleImageMarginTop: $("#articleImageMarginTopInput"),
+  articleImageMarginBottom: $("#articleImageMarginBottomInput"),
   pairModal: $("#pairModal"),
   pairClose: $("#pairCloseBtn"),
   pairCanvasLeft: $("#pairCanvasLeft"),
@@ -686,12 +694,16 @@ function defaultFormState() {
     zhFont: "zh-system",
     enFont: "en-system",
     imageHeight: String(CARD_MAX_IMAGE_HEIGHT),
+    imageMarginTop: String(DEFAULT_CARD_IMAGE_MARGIN_TOP),
+    imageMarginBottom: String(DEFAULT_CARD_IMAGE_MARGIN_BOTTOM),
     headerMode: "every",
     appMode: "cards",
     articleTheme: "wechat",
     articleFont: "sans",
     articleSize: "normal",
     articleColor: "#0f766e",
+    articleImageMarginTop: String(DEFAULT_ARTICLE_IMAGE_MARGIN_TOP),
+    articleImageMarginBottom: String(DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM),
     obsidianNotePath: null,
     uiTheme: "light",
     avatar: sampleAvatar,
@@ -955,12 +967,16 @@ function readForm() {
     zhFont: FONT_STACKS[els.zhFont.value] ? els.zhFont.value : "zh-system",
     enFont: FONT_STACKS[els.enFont.value] ? els.enFont.value : "en-system",
     imageHeight: clamp(Number(els.imageHeight.value) || CARD_MAX_IMAGE_HEIGHT, 220, CARD_MAX_IMAGE_HEIGHT),
+    imageMarginTop: normalizeCardImageMargin(els.imageMarginTop?.value, DEFAULT_CARD_IMAGE_MARGIN_TOP),
+    imageMarginBottom: normalizeCardImageMargin(els.imageMarginBottom?.value, DEFAULT_CARD_IMAGE_MARGIN_BOTTOM),
     headerMode: ["first", "none"].includes(state.headerMode) ? state.headerMode : "every",
     appMode: state.appMode === "article" ? "article" : "cards",
     articleTheme: normalizeArticleTheme(state.articleTheme),
     articleFont: normalizeArticleFont(state.articleFont),
     articleSize: normalizeArticleSize(state.articleSize),
     articleColor: normalizeArticleColor(state.articleColor),
+    articleImageMarginTop: normalizeArticleImageMargin(els.articleImageMarginTop?.value, DEFAULT_ARTICLE_IMAGE_MARGIN_TOP),
+    articleImageMarginBottom: normalizeArticleImageMargin(els.articleImageMarginBottom?.value, DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM),
     obsidianNotePath: state.obsidianNotePath,
     uiTheme: state.uiTheme,
     avatar: state.avatar,
@@ -1041,12 +1057,24 @@ function applyForm(data) {
   els.imageHeight.value = ["380", "520"].includes(storedImageHeight)
     ? String(CARD_MAX_IMAGE_HEIGHT)
     : storedImageHeight;
+  if (els.imageMarginTop) {
+    els.imageMarginTop.value = String(normalizeCardImageMargin(data.imageMarginTop, DEFAULT_CARD_IMAGE_MARGIN_TOP));
+  }
+  if (els.imageMarginBottom) {
+    els.imageMarginBottom.value = String(normalizeCardImageMargin(data.imageMarginBottom, DEFAULT_CARD_IMAGE_MARGIN_BOTTOM));
+  }
   state.headerMode = ["first", "none"].includes(data.headerMode) ? data.headerMode : "every";
   state.appMode = data.appMode === "article" ? "article" : "cards";
   state.articleTheme = normalizeArticleTheme(data.articleTheme);
   state.articleFont = normalizeArticleFont(data.articleFont);
   state.articleSize = normalizeArticleSize(data.articleSize);
   state.articleColor = normalizeArticleColor(data.articleColor);
+  if (els.articleImageMarginTop) {
+    els.articleImageMarginTop.value = String(normalizeArticleImageMargin(data.articleImageMarginTop, DEFAULT_ARTICLE_IMAGE_MARGIN_TOP));
+  }
+  if (els.articleImageMarginBottom) {
+    els.articleImageMarginBottom.value = String(normalizeArticleImageMargin(data.articleImageMarginBottom, DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM));
+  }
   state.obsidianNotePath = normalizeObsidianNotePath(data.obsidianNotePath);
   updateAppMode();
   updateHeaderModeButton();
@@ -3405,6 +3433,10 @@ function migrateStoredState(data) {
   data.articleFont = normalizeArticleFont(data.articleFont);
   data.articleSize = normalizeArticleSize(data.articleSize);
   data.articleColor = normalizeArticleColor(data.articleColor);
+  data.imageMarginTop = String(normalizeCardImageMargin(data.imageMarginTop, DEFAULT_CARD_IMAGE_MARGIN_TOP));
+  data.imageMarginBottom = String(normalizeCardImageMargin(data.imageMarginBottom, DEFAULT_CARD_IMAGE_MARGIN_BOTTOM));
+  data.articleImageMarginTop = String(normalizeArticleImageMargin(data.articleImageMarginTop, DEFAULT_ARTICLE_IMAGE_MARGIN_TOP));
+  data.articleImageMarginBottom = String(normalizeArticleImageMargin(data.articleImageMarginBottom, DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM));
   data.images = normalizeImagesForContent(data.content, data.images);
   return data;
 }
@@ -8563,10 +8595,63 @@ function contentBoundsForHeader(showHeader) {
   };
 }
 
+function normalizeCardImageMargin(value, fallback) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? clamp(Math.round(parsed), 0, 120) : fallback;
+}
+
+function normalizeArticleImageMargin(value, fallback) {
+  if (value === "" || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? clamp(Math.round(parsed), 0, 80) : fallback;
+}
+
+function isRenderableImageBlock(block, images) {
+  if (!block) return false;
+  if (block.type === "image") return Boolean(images?.[block.id]);
+  if (block.type === "imagePair") return Boolean(block.ids?.some((id) => images?.[id]));
+  return false;
+}
+
+function nextNonSpacerBlock(blocks, startIndex) {
+  for (let index = startIndex; index < blocks.length; index += 1) {
+    if (blocks[index]?.type !== "spacer") return blocks[index];
+  }
+  return null;
+}
+
+// 正文行框内文字基线偏下，上下内留白存在约 6px 的视觉差；
+// 对图片下方正文做等量补偿，保证上下间距填相同数值时肉眼观感对称。
+function cardBodyLeadingSkew(settings) {
+  const size = settings.fontSize || DEFAULT_CARD_FONT_SIZE;
+  const lineHeight = Math.ceil(size * (settings.lineHeight || DEFAULT_CARD_LINE_HEIGHT));
+  const baseline = Math.round(lineHeight * 0.75);
+  const topLeading = Math.max(0, baseline - size * 0.88);
+  const bottomLeading = Math.max(0, lineHeight - (baseline + size * 0.12));
+  return {
+    skew: Math.round(topLeading - bottomLeading),
+    maxComp: Math.floor(topLeading * 0.6),
+  };
+}
+
+function cardImageBottomOffset(imageMarginTop, imageMarginBottom, nextContentBlock, settings) {
+  if (isRenderableImageBlock(nextContentBlock, settings.images)) {
+    return Math.max(imageMarginBottom, imageMarginTop);
+  }
+  if (nextContentBlock && (nextContentBlock.type === "p" || nextContentBlock.type === "quote")) {
+    const { skew, maxComp } = cardBodyLeadingSkew(settings);
+    return Math.max(-maxComp, imageMarginBottom - skew);
+  }
+  return imageMarginBottom;
+}
+
 async function buildPages(settings) {
   const measureCanvas = document.createElement("canvas");
   const ctx = measureCanvas.getContext("2d");
   const blocks = parseBlocks(settings.content, settings.images);
+  const imageMarginTop = normalizeCardImageMargin(settings.imageMarginTop, DEFAULT_CARD_IMAGE_MARGIN_TOP);
+  const imageMarginBottom = normalizeCardImageMargin(settings.imageMarginBottom, DEFAULT_CARD_IMAGE_MARGIN_BOTTOM);
   const avatar = await loadImage(settings.avatar).catch(() => null);
   const badge = await loadImage(verifiedBadgeSrc).catch(() => null);
   const imageCache = {};
@@ -8608,8 +8693,19 @@ async function buildPages(settings) {
     y += topMargin;
   }
 
-  for (const block of blocks) {
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
+    const block = blocks[blockIndex];
     if (block.type === "spacer") {
+      // 图片前后紧邻的单个空行作为标准 Markdown 分隔符，不额外叠加默认空行高，
+      // 让用户设置的“上间距 / 下间距”直接生效；连续多个空行仍保留完整空行高度。
+      if (previousBlockType === "image") {
+        previousBlockType = "imageSpacer";
+        continue;
+      }
+      if (previousBlockType !== "imageSpacer" && isRenderableImageBlock(blocks[blockIndex + 1], settings.images)) {
+        previousBlockType = "spacerBeforeImage";
+        continue;
+      }
       const spacerHeight = blankLineGap(settings);
       ensureSpace(spacerHeight, 0);
       y += spacerHeight;
@@ -8619,9 +8715,11 @@ async function buildPages(settings) {
 
     if (block.type === "table") {
       const table = buildTableLayout(ctx, block, settings, contentWidth);
-      ensureSpace(table.height, hasContent && previousBlockType !== "spacer" ? 18 : 0);
+      const topMargin = hasContent && !["spacer", "image", "imageSpacer"].includes(previousBlockType) ? 18 : 0;
+      ensureSpace(table.height, topMargin);
       page.items.push({ type: "table", x: page.bounds.left, y, width: contentWidth, table, sourceStart: block.sourceStart, sourceEnd: block.sourceEnd });
-      y += table.height + 18;
+      const followedByImage = isRenderableImageBlock(nextNonSpacerBlock(blocks, blockIndex + 1), settings.images);
+      y += table.height + (followedByImage ? 0 : 18);
       hasContent = true;
       previousBlockType = "table";
       continue;
@@ -8650,7 +8748,8 @@ async function buildPages(settings) {
         pairHeight = pairMaxHeight;
         pairWidth = Math.round(pairHeight * pairAspect);
       }
-      ensureSpace(pairHeight, hasContent && previousBlockType !== "spacer" ? 24 : 0);
+      const topMargin = hasContent && !["spacer", "image", "imageSpacer"].includes(previousBlockType) ? imageMarginTop : 0;
+      ensureSpace(pairHeight, topMargin);
       page.items.push({
         type: "imagePair",
         cells,
@@ -8663,7 +8762,8 @@ async function buildPages(settings) {
         sourceStart: block.sourceStart,
         sourceEnd: block.sourceEnd,
       });
-      y += pairHeight + 34;
+      const nextContent = nextNonSpacerBlock(blocks, blockIndex + 1);
+      y += pairHeight + cardImageBottomOffset(imageMarginTop, imageMarginBottom, nextContent, settings);
       hasContent = true;
       previousBlockType = "image";
       continue;
@@ -8680,7 +8780,8 @@ async function buildPages(settings) {
       const sourceRect = getImageSourceRect(img, data.crop);
       const size = imageBlockSize(sourceRect, contentWidth, imageMaxHeightForLayout(data.layout, Math.min(settings.imageHeight, page.bounds.bottom - page.bounds.top), page.bounds.bottom - page.bounds.top), data.layout);
       const height = size.height;
-      ensureSpace(height, hasContent && previousBlockType !== "spacer" ? 24 : 0);
+      const topMargin = hasContent && !["spacer", "image", "imageSpacer"].includes(previousBlockType) ? imageMarginTop : 0;
+      ensureSpace(height, topMargin);
       page.items.push({
         type: "image",
         imageId: block.id,
@@ -8697,7 +8798,8 @@ async function buildPages(settings) {
         sourceStart: block.sourceStart,
         sourceEnd: block.sourceEnd,
       });
-      y += height + 34;
+      const nextContent = nextNonSpacerBlock(blocks, blockIndex + 1);
+      y += height + cardImageBottomOffset(imageMarginTop, imageMarginBottom, nextContent, settings);
       hasContent = true;
       previousBlockType = "image";
       continue;
@@ -8710,7 +8812,8 @@ async function buildPages(settings) {
     let firstLine = true;
 
     for (const line of lines) {
-      const topMargin = firstLine ? (hasContent && previousBlockType !== "spacer" ? style.marginTop : 0) : 0;
+      const skipTopMargin = ["spacer", "image", "imageSpacer"].includes(previousBlockType);
+      const topMargin = firstLine ? (hasContent && !skipTopMargin ? style.marginTop : 0) : 0;
       ensureSpace(lineHeight, topMargin);
       page.items.push({
         type: "text",
@@ -8730,7 +8833,10 @@ async function buildPages(settings) {
     }
 
     if (lines.length) {
-      y += style.marginBottom;
+      const followedByImage = isRenderableImageBlock(nextNonSpacerBlock(blocks, blockIndex + 1), settings.images);
+      if (!followedByImage) {
+        y += style.marginBottom;
+      }
       previousBlockType = block.type;
     }
   }
@@ -9089,6 +9195,8 @@ function renderArticlePreview(settings) {
   article.className = `article-preview article-theme-${settings.articleTheme} article-font-${settings.articleFont} article-size-${settings.articleSize}`;
   article.style.setProperty("--article-accent", settings.articleColor);
   article.style.setProperty("--article-underline-gap", `${UNDERLINE_GAP}px`);
+  article.style.setProperty("--article-image-gap-top", `${normalizeArticleImageMargin(settings.articleImageMarginTop, DEFAULT_ARTICLE_IMAGE_MARGIN_TOP)}px`);
+  article.style.setProperty("--article-image-gap-bottom", `${normalizeArticleImageMargin(settings.articleImageMarginBottom, DEFAULT_ARTICLE_IMAGE_MARGIN_BOTTOM)}px`);
   article.innerHTML = markdownToArticleHtml(settings.content, settings.images);
   hydrateArticleLiveMedia(article, settings.images);
   els.pages.append(article);
@@ -13516,7 +13624,11 @@ function bindEvents() {
     els.zhFont,
     els.enFont,
     els.imageHeight,
-  ].forEach((input) => {
+    els.imageMarginTop,
+    els.imageMarginBottom,
+    els.articleImageMarginTop,
+    els.articleImageMarginBottom,
+  ].filter(Boolean).forEach((input) => {
     input.addEventListener("input", requestRender);
     input.addEventListener("change", requestRender);
   });

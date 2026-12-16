@@ -107,9 +107,9 @@ body.reference-workspace .reference-preview-status .preview-zoom-bar output { mi
 .reference-author .profile-inline .handle-input { grid-column:2; grid-row:2; }
 .reference-author .profile-inline .compact-input { width:100%; min-width:0; height:32px; padding:5px 8px; border-radius:6px; background:var(--paper); font-size:12px; }
 .reference-author .preview-avatar-setting { display:flex; justify-content:space-between; width:100%; margin-top:18px; font-size:12px; color:var(--ink); }
-.reference-typography>div { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
-.reference-typography label.toolbar-layout-field { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; margin:0; padding:6px 8px; border:1px solid var(--line); border-radius:6px; color:var(--muted); font-size:12px; }
-.reference-typography .toolbar-layout-field input[type=number] { width:48px; min-width:0; height:24px; padding:0 0 0 4px; border:0; font-size:13px; font-weight:600; color:var(--ink); background:transparent; }
+.reference-typography>div,.reference-image-spacing>div { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+.reference-typography label.toolbar-layout-field,.reference-image-spacing label.toolbar-layout-field { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; margin:0; padding:6px 8px; border:1px solid var(--line); border-radius:6px; color:var(--muted); font-size:12px; }
+.reference-typography .toolbar-layout-field input[type=number],.reference-image-spacing .toolbar-layout-field input[type=number] { width:48px; min-width:0; height:24px; padding:0 0 0 4px; border:0; font-size:13px; font-weight:600; color:var(--ink); background:transparent; }
 .reference-ratio>span { display:inline-grid; place-items:center; width:76px; height:34px; border-radius:6px; background:var(--primary-bg); color:var(--primary-text); font-size:12px; }
 .reference-swatches { display:flex; align-items:center; justify-content:space-between; gap:9px; flex-wrap:wrap; }
 .reference-swatches button { width:32px; height:32px; flex-shrink:0; padding:0; border:1px solid #17202f10; border-radius:50%; background:var(--reference-swatch); }
@@ -129,6 +129,9 @@ body.reference-workspace #articleSettings .article-color-grid { display:flex; al
 body.reference-workspace #articleSettings .article-color { display:block; flex:0 0 32px; width:32px; height:32px; min-height:32px; padding:0; border:0; border-radius:50%; font-size:0; background:var(--swatch); }
 body.reference-workspace #articleSettings .article-color::before { display:none; }
 body.reference-workspace #articleSettings .article-color.active { background:var(--swatch); box-shadow:none; outline:2px solid var(--ink); outline-offset:3px; }
+body.reference-workspace #articleSettings .article-spacing-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+body.reference-workspace #articleSettings .article-spacing-grid label.toolbar-layout-field { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; margin:0; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--paper); color:var(--muted); font-size:12px; }
+body.reference-workspace #articleSettings .article-spacing-grid input[type=number] { width:48px; min-width:0; height:24px; padding:0 0 0 4px; border:0; font-size:13px; font-weight:600; color:var(--ink); background:transparent; }
 .reference-rail-scroll>footer { display:flex; flex-direction:column; gap:12px; padding:20px 0; }
 .reference-rail-scroll .site-credit { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-start; font-size:11px; }
 .reference-rail-scroll .site-credit-by { flex:1 0 100%; color:var(--muted); font-weight:400; }
