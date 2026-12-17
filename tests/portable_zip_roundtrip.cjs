@@ -70,7 +70,7 @@ vm.runInContext([
   const input = await zip.generateAsync({ type: 'blob' });
   await ctx.importPortableProject(await ctx.inspectPortableZip(input));
   const imported = state.projects[0];
-  assert.equal(state.historyOpen, true, 'expand the sidebar on the first import');
+  assert.equal(state.historyOpen, false, 'keep the sidebar closed on import');
   assert.equal(state.historyFilter, 'all', 'reveal an imported draft even when another type was selected');
   assert.equal(ctx.els.projectHistory.scrollTop, 0, 'scroll the list to the newest draft');
   assert.equal(imported.data.content, original.data.content);

@@ -2893,7 +2893,7 @@ async function activateWorkspaceScope(scope, projects = null, profile = null) {
     syncGuideReadOnlyMode();
     resetTextHistory();
     updateProjectHistory();
-    setHistoryOpen(state.projects.length > 0);
+    setHistoryOpen(false);
     await render();
   } finally {
     cloudState.loadingWorkspace = false;
@@ -3769,7 +3769,6 @@ async function createNewProject() {
   syncGuideReadOnlyMode();
   resetTextHistory();
   updateProjectHistory();
-  if (state.projects.length > 1) setHistoryOpen(true);
   await render();
   els.status.textContent = "已新建图文，上一条已保存在左侧本地草稿。";
 }
@@ -5813,7 +5812,6 @@ async function importPortableProject({ read, source, listed }) {
   syncGuideReadOnlyMode();
   resetTextHistory();
   setHistoryFilter("all");
-  setHistoryOpen(true);
   if (els.projectHistory) els.projectHistory.scrollTop = 0;
   await render();
   els.status.textContent = `已导入原稿：${imported.title}`;
@@ -14102,7 +14100,7 @@ function bindEvents() {
       desktopHistoryOpen = els.historySidebar.classList.contains("open");
       setHistoryOpen(false);
     } else {
-      setHistoryOpen(desktopHistoryOpen ?? (state.projects.length > 0));
+      setHistoryOpen(Boolean(desktopHistoryOpen));
     }
   });
   els.projectHistory.addEventListener("click", (event) => {
