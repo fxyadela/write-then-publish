@@ -35,7 +35,7 @@
     <meta name="twitter:description" content="一份 Markdown，排成小红书图文卡片或公众号长文。实况照片在浏览器本地合成，生成过程不上传原视频。" />
     <meta name="twitter:image" content="https://fawen.fun/brand/og-image.png" />
     <meta name="twitter:creator" content="@iamcora13" />
-    <link rel="stylesheet" href="src/styles.css?v=20261216-image-spacing-controls" />
+    <link rel="stylesheet" href="src/styles.css?v=20261223-live-orig-duration" />
   <style>#obsidianImportMenu>summary.obsidian-direct-entry{width:auto;min-width:110px;gap:6px;padding-inline:9px;white-space:nowrap}.obsidian-logo-box{display:grid;place-items:center;width:28px;height:28px;overflow:visible;flex-shrink:0}.obsidian-entry-icon{width:30px;height:30px;max-width:none;object-fit:contain}</style><style>@media(pointer:coarse){.onboarding-actions button,.onboarding-action-button{min-height:44px;min-width:44px;}}@media(prefers-reduced-motion:reduce){.onboarding-focus{transition:none}}.preview-entry-bar{display:flex;align-items:center;justify-content:space-between;padding:5px 18px;border-bottom:1px solid var(--line);background:var(--paper);font-size:12px;gap:12px}.preview-entry-bar a{color:var(--ink);text-decoration:none}.preview-creation-switch{display:flex;gap:4px;padding:3px;border-radius:7px;background:var(--soft)}.preview-creation-switch>*{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:5px;min-height:36px}.preview-creation-switch .is-active{background:var(--ink);color:var(--paper)}body{grid-template-rows:auto minmax(0,1fr) auto}@media(max-width:620px){.preview-entry-bar{padding-inline:12px}.preview-entry-bar>small{display:none}.preview-creation-switch>*{min-height:44px;padding-inline:9px}}.preview-history-tools{display:flex;align-items:center;gap:4px;padding-left:6px;margin-left:3px;border-left:1px solid var(--line)}</style><link rel="stylesheet" href="src/toolbar-layout.css?v=20261128-site">
 <link rel="stylesheet" href="src/card-writing.css?v=20261128-site">
 <link rel="stylesheet" href="src/workspace-layout.css?v=20261216-image-spacing-controls"><script>(()=>{const p=new URLSearchParams(location.search),a=new URLSearchParams(location.hash.slice(1));const home=/^#(home|intro|about)$/.test(location.hash);const workspace=p.get('mode')==='local'||(!home&&(p.has('workspace')||p.has('tour')||p.has('experience')||p.has('reset')||p.has('code')||a.has('access_token')||location.hash==='#workspace'));document.documentElement.dataset.siteView=workspace?'workspace':'home';})();</script><link rel="stylesheet" href="src/site-shell.css?v=20261128-site"></head>
@@ -183,7 +183,7 @@
               <i data-lucide="plus"></i>
               <span>新建</span>
             </button>
-            <button class="secondary-button portable-import-open" id="portableImportOpenBtn" type="button" aria-haspopup="dialog" aria-controls="portableImportModal">
+            <button class="secondary-button portable-import-open" id="portableImportOpenBtn" type="button" title="导入飞书链接、Markdown 或原稿 ZIP" aria-haspopup="dialog" aria-controls="portableImportModal">
               <i data-lucide="folder-up"></i>导入
             </button>
             <button class="secondary-button convert-mode-button" id="convertModeBtn" hidden type="button">
@@ -250,11 +250,15 @@
               <i data-lucide="image-plus"></i>
               <input id="contentImageInput" type="file" accept="image/*" multiple />
             </label>
-            <label id="livePhotoToolbarBtn" class="tool-button file-tool feature-anchor" title="插入实况图片" aria-label="插入实况图片">
+            <label id="livePhotoToolbarBtn" class="tool-button file-tool feature-anchor" title="插入实况图片 / 四宫格视频拼图" aria-label="插入实况图片或四宫格视频拼图">
               <i data-lucide="video"></i>
               <span class="feature-new-badge" data-feature-label="live" aria-label="实况">实况</span>
-              <input id="contentVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" />
+              <input id="contentVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple />
             </label>
+            <button id="txtCardToolbarBtn" class="tool-button feature-anchor" type="button" title="插入 TXT 提示词文档展示卡" aria-label="插入 TXT 提示词文档展示卡">
+              <i data-lucide="file-text"></i>
+              <span class="feature-new-badge" data-feature-label="txt" aria-label="TXT">TXT</span>
+            </button>
             <details id="obsidianImportMenu" class="tool-menu obsidian-import-menu">
               <summary class="tool-button feature-anchor obsidian-direct-entry" title="Obsidian 双向同步" aria-label="Obsidian 双向同步"><span class="obsidian-logo-box"><img src="ui-assets/obsidian-entry-framed-v2.png" alt="" class="obsidian-entry-icon"></span><span>Obsidian</span>
                 <span class="feature-new-badge" data-feature-label="obsidian" aria-label="同步">同步</span>
@@ -892,15 +896,128 @@
     </div>
 
     <section id="portableImportModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="portableImportTitle">
-      <div class="modal-card portable-import-card">
+      <div class="modal-card portable-import-card feishu-import-modal-card">
         <div class="modal-head">
           <div>
-            <h3 id="portableImportTitle">导入原稿</h3>
-            <p>打开之前保存的可编辑笔记</p>
+            <h3 id="portableImportTitle">导入飞书链接 · Markdown · 原稿</h3>
+            <p>支持飞书云文档链接（/docx/、/wiki/）、Markdown 文件或飞书富文本粘贴，并可自定义飞书格式转换规则</p>
           </div>
-          <button id="portableImportCloseBtn" class="icon-button ghost" type="button" aria-label="关闭导入原稿"><i data-lucide="x"></i></button>
+          <button id="portableImportCloseBtn" class="icon-button ghost" type="button" aria-label="关闭导入弹窗"><i data-lucide="x"></i></button>
         </div>
-        <div class="portable-import-body">
+
+        <div class="import-mode-tabs" role="tablist" aria-label="导入方式">
+          <button type="button" class="active" role="tab" aria-selected="true" data-import-tab="link">
+            <i data-lucide="link-2"></i>飞书 / 链接导入
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-import-tab="markdown">
+            <i data-lucide="file-code-2"></i>Markdown / 飞书粘贴
+          </button>
+          <button type="button" role="tab" aria-selected="false" data-import-tab="zip">
+            <i data-lucide="archive"></i>原稿 ZIP 恢复
+          </button>
+        </div>
+
+        <div id="importTabLinkPanel" class="import-tab-panel">
+          <div class="feishu-link-bar">
+            <input id="feishuLinkInput" type="url" autocomplete="off" placeholder="粘贴飞书文档链接（如 https://xxx.feishu.cn/docx/... 或 /wiki/...）或 .md 链接" />
+            <button id="feishuLinkFetchBtn" class="primary-button" type="button">
+              <i data-lucide="sparkles"></i>读取并适配
+            </button>
+          </div>
+          <p id="feishuLinkStatus" class="feishu-import-hint" role="status">
+            支持飞书 <code>/docx/</code>、<code>/wiki/</code>、<code>/docs/</code> 链接及在线 <code>.md</code> 链接；本机运行 <code>npm start</code> 时自动通过 <code>lark-cli</code> 拉取正文、样式与内嵌图片。
+          </p>
+        </div>
+
+        <div id="importTabMarkdownPanel" class="import-tab-panel" hidden>
+          <div class="feishu-md-upload-row">
+            <label class="secondary-button live-photo-file-button feishu-md-file-btn">
+              <i data-lucide="file-up"></i>
+              <span id="markdownFileLabel">选择本地 .md / .markdown / .txt 文件（可同时多选配图文件）</span>
+              <input id="markdownFileInput" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain,image/*" multiple />
+            </label>
+          </div>
+          <label class="feishu-raw-paste-field">
+            <span>粘贴飞书全文（在飞书按 ⌘A → ⌘C 后直接粘贴）或原始 Markdown</span>
+            <textarea id="feishuRawPasteInput" rows="4" placeholder="在此按 ⌘V / Ctrl+V：自动识别飞书富文本格式（标题、高亮块、颜色、下划线、待办、表格）或标准 Markdown…"></textarea>
+          </label>
+        </div>
+
+        <div id="feishuAdaptWorkbench" class="feishu-adapt-workbench">
+          <details class="feishu-rules-disclosure" open>
+            <summary>
+              <span><i data-lucide="sliders-horizontal"></i>飞书格式适配规则（可自定义，自动保存偏好）</span>
+              <button id="feishuResetRulesBtn" class="live-photo-inline-action" type="button">恢复默认</button>
+            </summary>
+            <div class="feishu-rules-body">
+              <div class="feishu-rules-select-grid">
+                <label>
+                  <span>文档首标题</span>
+                  <select id="feishuRuleTitleMode">
+                    <option value="h1">保留为 # 大标题</option>
+                    <option value="shift">首标题作 # 大标题，正文标题顺延降级</option>
+                    <option value="strip">不导入文档首标题</option>
+                  </select>
+                </label>
+                <label>
+                  <span>正文标题层级</span>
+                  <select id="feishuRuleHeadingCap">
+                    <option value="keep">保留原 H1 / H2 / H3 层级</option>
+                    <option value="all-h2">正文标题统一转为 ## 小标题</option>
+                  </select>
+                </label>
+                <label>
+                  <span>飞书高亮块 (Callout)</span>
+                  <select id="feishuRuleCalloutMode">
+                    <option value="quote">转为重点引用块 (&gt; 💡 ...)</option>
+                    <option value="highlight">转为卡片背景荧光高亮</option>
+                    <option value="plain">转为普通段落（保留图标）</option>
+                  </select>
+                </label>
+                <label>
+                  <span>超链接显示方式</span>
+                  <select id="feishuRuleLinkMode">
+                    <option value="text">仅保留链接文字（图文卡片推荐）</option>
+                    <option value="markdown">保留 Markdown 链接（长文推荐）</option>
+                    <option value="append">显示为「文字 (网址)」</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="feishu-rules-toggles">
+                <label><input id="feishuRuleKeepHighlight" type="checkbox" checked /><span>保留高亮底色</span></label>
+                <label><input id="feishuRuleKeepColor" type="checkbox" checked /><span>保留文字颜色</span></label>
+                <label><input id="feishuRuleKeepUnderline" type="checkbox" checked /><span>保留下划线</span></label>
+                <label><input id="feishuRuleTodoEmoji" type="checkbox" checked /><span>待办转为 ✅ / ⬜</span></label>
+                <label><input id="feishuRuleCompactBlank" type="checkbox" checked /><span>压缩连续多余空行</span></label>
+              </div>
+
+              <details class="feishu-custom-replace-details">
+                <summary>高级自定义替换规则（每行一条：<code>原文本 =&gt; 替换内容</code> 或 <code>/正则/g =&gt; 替换内容</code>）</summary>
+                <textarea id="feishuCustomReplaceInput" rows="2" placeholder="例如：&#10;提示词： => ## 提示词&#10;【内部备注】 => "></textarea>
+              </details>
+            </div>
+          </details>
+
+          <div class="feishu-preview-box">
+            <div class="feishu-preview-head">
+              <strong>适配后结果预览（可直接在此手动微调）</strong>
+              <span id="feishuAdaptStats">等待读取链接或粘贴内容…</span>
+            </div>
+            <textarea id="feishuAdaptedPreviewInput" rows="7" placeholder="读取飞书链接或粘贴 Markdown 后，这里会实时展示适配后的排版源码；调整上方规则会即时刷新，也可直接手工编辑…"></textarea>
+          </div>
+
+          <div class="feishu-import-footer">
+            <button id="feishuInsertAtCursorBtn" class="secondary-button" type="button" disabled>
+              <i data-lucide="text-cursor-input"></i>插入当前稿件光标处
+            </button>
+            <button id="feishuImportNewDraftBtn" class="primary-button" type="button" disabled>
+              <i data-lucide="file-plus-2"></i>新建独立草稿并打开
+            </button>
+          </div>
+        </div>
+
+        <div id="importTabZipPanel" class="portable-import-body" hidden>
           <div id="portableImportDropzone" class="portable-import-dropzone">
             <i data-lucide="folder-open"></i>
             <strong>选择之前下载的 ZIP，即可继续编辑</strong>
@@ -1203,8 +1320,8 @@
       <div class="modal-card live-photo-modal-card">
         <div class="modal-head">
           <div>
-            <h3 id="livePhotoModalTitle">插入实况图片</h3>
-            <p>先把视频作为内容素材插入图文；右侧会自动识别并生成实况发布包，合成在本机浏览器里完成，原视频不会上传。</p>
+            <h3 id="livePhotoModalTitle">插入实况图片 · 视频拼图</h3>
+            <p>支持单视频实况、2×2 四宫格、4×1 横向四联多模型对比，可加文字标注与 TXT 提示词展示卡；本机浏览器直接合成 Live Photo。</p>
           </div>
           <button id="livePhotoCloseBtn" class="icon-button ghost" type="button" title="关闭" aria-label="关闭实况照片制作">
             <i data-lucide="x"></i>
@@ -1212,13 +1329,27 @@
         </div>
         <div class="live-photo-layout">
           <section class="live-photo-preview-column" aria-label="实况照片预览">
+            <div id="livePhotoGridOverviewWrap" class="live-photo-grid-overview-wrap" hidden>
+              <div class="live-photo-stage-caption">
+                <strong>四宫格实时总览</strong>
+                <span id="livePhotoGridOverviewHint">点击任意一格切换精修该段视频</span>
+              </div>
+              <div class="live-photo-grid-overview-stage">
+                <canvas id="livePhotoGridOverviewCanvas" width="780" height="540" aria-label="四宫格实况合成预览，点击格子切换选中视频"></canvas>
+                <span class="live-photo-badge"><i data-lucide="aperture"></i>LIVE</span>
+              </div>
+            </div>
+            <div id="livePhotoActiveCropHeader" class="live-photo-stage-caption" hidden>
+              <strong id="livePhotoActiveCropTitle">单格画面取景 · 视频 ①</strong>
+              <span>拖动白框移动取景，拖四角缩放</span>
+            </div>
             <div id="livePhotoPreview" class="live-photo-preview">
               <video id="livePhotoVideo" muted loop playsinline></video>
               <canvas id="livePhotoCropCanvas" width="720" height="520" aria-label="拖动或缩放实况画面裁剪框"></canvas>
               <div id="livePhotoEmpty" class="live-photo-empty">
                 <i data-lucide="video"></i>
-                <strong>选择一段视频</strong>
-                <span>选择比例后可直接拖动和缩放裁剪框</span>
+                <strong>选择视频素材</strong>
+                <span>一次选多段视频可自动排成四宫格，每格可独立裁剪与截取起止片段</span>
               </div>
               <span class="live-photo-badge"><i data-lucide="aperture"></i>LIVE</span>
             </div>
@@ -1228,15 +1359,43 @@
           <form id="livePhotoForm" class="live-photo-form">
             <div class="live-photo-section">
               <div class="live-photo-section-title">
+                <strong>实况排版模式</strong>
+                <span id="livePhotoModeHint">单段视频生成实况</span>
+              </div>
+              <div class="live-photo-platforms live-photo-mode-switch" role="group" aria-label="实况排版模式">
+                <button class="active" type="button" data-live-mode="single">单视频实况</button>
+                <button type="button" data-live-mode="grid-2x2">2×2 四宫格</button>
+                <button type="button" data-live-mode="grid-4x1">4×1 横向四联</button>
+              </div>
+            </div>
+
+            <div id="livePhotoSingleVideoSection" class="live-photo-section">
+              <div class="live-photo-section-title">
                 <strong>视频素材</strong>
-                <span id="livePhotoVideoMeta">支持 MP4、MOV、WebM，单个文件不超过 350MB</span>
+                <span id="livePhotoVideoMeta">支持 MP4、MOV、WebM，一次选多段自动进四宫格</span>
               </div>
               <label class="secondary-button live-photo-file-button">
                 <i data-lucide="video"></i>
                 <span id="livePhotoFileLabel">选择视频</span>
                 <em id="livePhotoFileSwap" class="live-photo-file-swap" hidden>更换素材</em>
-                <input id="livePhotoVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" />
+                <input id="livePhotoVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple />
               </label>
+            </div>
+
+            <div id="livePhotoGridVideoSection" class="live-photo-section" hidden>
+              <div class="live-photo-section-title">
+                <strong>四宫格视频槽位（4 段）</strong>
+                <span id="livePhotoGridCountMeta">已添加 0 / 4 段视频</span>
+              </div>
+              <div class="live-photo-grid-batch-bar">
+                <label class="secondary-button live-photo-file-button live-photo-batch-upload-btn">
+                  <i data-lucide="folder-plus"></i>
+                  <span>批量选入 4 段视频</span>
+                  <input id="livePhotoGridBatchInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" multiple />
+                </label>
+                <input id="livePhotoSlotFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" hidden />
+              </div>
+              <div id="livePhotoGridSlots" class="live-photo-grid-slots" role="group" aria-label="四宫格视频列表"></div>
             </div>
 
             <div class="live-photo-section">
@@ -1248,6 +1407,7 @@
                 <button type="button" data-live-duration="3">3 秒</button>
                 <button class="active" type="button" data-live-duration="5">5 秒</button>
                 <button type="button" data-live-duration="8">8 秒</button>
+                <button type="button" data-live-duration="original" title="不裁短为 3/5/8 秒，按原视频或所截片段的完整时长导出">原时长</button>
               </div>
             </div>
 
@@ -1266,8 +1426,8 @@
 
             <div class="live-photo-section">
               <div class="live-photo-section-title">
-                <strong>画面比例</strong>
-                <span>只裁切画面，不拉伸视频</span>
+                <strong id="livePhotoAspectHeading">画面比例</strong>
+                <span id="livePhotoAspectSubhint">只裁切画面，不拉伸视频</span>
               </div>
               <div class="ratio-grid live-photo-ratio-grid" role="group" aria-label="实况画面比例">
                 <button class="ratio-button" type="button" data-live-ratio="free">自由</button>
@@ -1286,24 +1446,104 @@
 
             <div id="livePhotoTrimRow" class="live-photo-trim" hidden>
               <div class="live-photo-trim-head">
-                <span>截取片段</span>
+                <span id="livePhotoTrimLabel">截取片段起落</span>
                 <output id="livePhotoTrimOutput">第 0.0 – 5.0 秒</output>
               </div>
               <div id="livePhotoTrimTrack" class="live-photo-trim-track" role="slider" tabindex="0"
-                   aria-label="拖动选择实况片段" aria-valuemin="0" aria-valuenow="0" aria-valuemax="0">
+                   aria-label="拖动选择实况片段起止位置" aria-valuemin="0" aria-valuenow="0" aria-valuemax="0">
                 <div id="livePhotoTrimStrip" class="live-photo-trim-strip" aria-hidden="true"></div>
                 <div id="livePhotoTrimWindow" class="live-photo-trim-window" aria-hidden="true">
+                  <span class="live-photo-trim-handle is-start" data-trim-handle="start" title="拖动调整片段起点"></span>
                   <span class="live-photo-trim-grip"></span>
+                  <span class="live-photo-trim-handle is-end" data-trim-handle="end" title="拖动调整片段终点"></span>
                 </div>
               </div>
+              <div class="live-photo-trim-numbers">
+                <label>
+                  <span>起点 (秒)</span>
+                  <input id="livePhotoTrimStartNum" type="number" min="0" step="0.1" value="0" />
+                </label>
+                <label>
+                  <span>终点 (秒)</span>
+                  <input id="livePhotoTrimEndNum" type="number" min="0.2" step="0.1" value="5" />
+                </label>
+                <button id="livePhotoTrimMatchBtn" class="secondary-button live-photo-trim-match-btn" type="button" title="按当前起点与实况时长对齐终点">对齐时长</button>
+              </div>
               <input id="livePhotoStartInput" type="hidden" value="0" />
-              <small id="livePhotoTrimHint">拖动方框选择要做成实况的片段</small>
+              <input id="livePhotoEndInput" type="hidden" value="" />
+              <small id="livePhotoTrimHint">拖动左右边柄分别调整起点和终点，拖动中间平移整段</small>
             </div>
             <input id="livePhotoCoverInput" type="hidden" value="0.2" />
 
+            <div class="live-photo-section live-photo-annotation-section">
+              <div class="live-photo-section-title">
+                <strong>文字标注（模型名 / 任务备注）</strong>
+                <button id="livePhotoFillNamesBtn" class="live-photo-inline-action" type="button">用文件名自动填</button>
+              </div>
+              <div class="live-photo-platforms live-photo-label-pos-switch" role="group" aria-label="标注显示位置">
+                <button class="active" type="button" data-live-label-pos="top-left">左上角角标</button>
+                <button type="button" data-live-label-pos="bottom">视频下方标注</button>
+                <button type="button" data-live-label-pos="none">不显示单格标注</button>
+              </div>
+              <div id="livePhotoSingleLabelRow" class="live-photo-label-single">
+                <input id="livePhotoSingleLabelInput" type="text" maxlength="48" placeholder="单视频标注（选填，如：Seedance 2.0 直出）" />
+              </div>
+              <div id="livePhotoGridLabelsRow" class="live-photo-label-grid" hidden>
+                <label><span>① 格标注</span><input type="text" maxlength="36" data-slot-label="0" placeholder="如：Seedance 2.0" /></label>
+                <label><span>② 格标注</span><input type="text" maxlength="36" data-slot-label="1" placeholder="如：Kling 2.1" /></label>
+                <label><span>③ 格标注</span><input type="text" maxlength="36" data-slot-label="2" placeholder="如：Veo 3" /></label>
+                <label><span>④ 格标注</span><input type="text" maxlength="36" data-slot-label="3" placeholder="如：Sora" /></label>
+              </div>
+              <label class="live-photo-overall-badge-field">
+                <span>左上角总任务标签 <em>选填</em></span>
+                <input id="livePhotoOverallBadgeInput" type="text" maxlength="54" placeholder="如：同一提示词 · 4 模型效果对比（留空不显示）" />
+              </label>
+            </div>
+
+            <div class="live-photo-section live-photo-txt-section">
+              <label class="live-photo-sound-row live-photo-txt-enable-row">
+                <input id="livePhotoTxtEnableInput" type="checkbox" />
+                <span>在实况图中附带 TXT 提示词文档展示卡<small>上传 TXT 后自动在实况图内生成仿真文件附件卡与领取备注</small></span>
+              </label>
+              <div id="livePhotoTxtPanel" class="live-photo-txt-panel" hidden>
+                <label class="secondary-button live-photo-file-button">
+                  <i data-lucide="file-text"></i>
+                  <span id="livePhotoTxtFileLabel">上传本地 .txt 提示词文档（选填）</span>
+                  <input id="livePhotoTxtFileInput" type="file" accept=".txt,.md,.prompt,text/plain" />
+                </label>
+                <div class="live-photo-txt-grid">
+                  <label>
+                    <span>展示文件名</span>
+                    <input id="livePhotoTxtNameInput" type="text" maxlength="72" placeholder="如：多模型实测_视频提示词.txt" value="视频生成提示词.txt" />
+                  </label>
+                  <label>
+                    <span>备注标记前缀</span>
+                    <input id="livePhotoTxtTagInput" type="text" maxlength="16" placeholder="如：私发提示词" value="提示词文档" />
+                  </label>
+                </div>
+                <label class="live-photo-sound-row live-photo-txt-preview-toggle">
+                  <input id="livePhotoTxtShowPreviewInput" type="checkbox" checked />
+                  <span>露出前 2 行提示词微缩预览<small>关闭后仅显示文件名、字数与领取备注，防止提示词剧透</small></span>
+                </label>
+                <label id="livePhotoTxtContentField">
+                  <span>提示词正文（上传 TXT 自动读取，也可直接粘贴）</span>
+                  <textarea id="livePhotoTxtContentInput" rows="2" maxlength="20000" placeholder="上传 .txt 自动读取字数与前两行预览，或直接输入几句提示词…"></textarea>
+                </label>
+                <label>
+                  <span>领取说明 / 备注文字</span>
+                  <input id="livePhotoTxtRemarkInput" type="text" maxlength="100" value="需要完整提示词 TXT 文档可评论或私信，我私发给你" placeholder="如：需要这个提示词文档的话可评论/私信，我私发给你们" />
+                </label>
+                <div class="live-photo-txt-presets" role="group" aria-label="常用备注快捷填入">
+                  <button type="button" data-txt-remark-preset="需要完整提示词 TXT 文档可评论或私信，我私发给你">私发给你们</button>
+                  <button type="button" data-txt-remark-preset="评论区留言「提示词」，私发完整 TXT 原文档">评论领 TXT</button>
+                  <button type="button" data-txt-remark-preset="同一份 TXT 提示词直出无抽卡 · 需要原文档可私信">直出无抽卡</button>
+                </div>
+              </div>
+            </div>
+
             <label class="live-photo-sound-row">
               <input id="livePhotoSoundInput" type="checkbox" checked />
-              <span>保留原视频声音<small>实况在 iPhone 上长按播放时会有声音</small></span>
+              <span>保留原视频声音<small id="livePhotoSoundHint">实况在 iPhone 上长按播放时会有声音</small></span>
             </label>
 
             <div id="livePhotoServiceStatus" class="wechat-service-status">实况设置会跟随这段视频保存，右侧下载时自动应用。</div>
@@ -1316,6 +1556,64 @@
             </div>
           </form>
         </div>
+      </div>
+    </div>
+
+    <div id="txtCardModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="txtCardModalTitle">
+      <div class="modal-card txt-card-modal-card">
+        <div class="modal-head">
+          <div>
+            <h3 id="txtCardModalTitle">插入 TXT 提示词文档展示卡</h3>
+            <p>上传 TXT 提示词文档或填写名称，在图文卡片或实况页中生成仿真附件展示效果与自定义领取标记。</p>
+          </div>
+          <button id="txtCardCloseBtn" class="icon-button ghost" type="button" title="关闭" aria-label="关闭 TXT 文档展示卡设置">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+        <form id="txtCardForm" class="txt-card-modal-body">
+          <div class="txt-card-preview-stage">
+            <canvas id="txtCardPreviewCanvas" width="780" height="220" aria-label="TXT 文档展示卡效果预览"></canvas>
+          </div>
+          <label class="secondary-button live-photo-file-button">
+            <i data-lucide="file-text"></i>
+            <span id="txtCardFileLabel">上传本地 .txt 提示词文件（自动读取文件名、大小与字数）</span>
+            <input id="txtCardFileInput" type="file" accept=".txt,.md,.prompt,text/plain" />
+          </label>
+          <div class="live-photo-txt-grid">
+            <label>
+              <span>展示文件名</span>
+              <input id="txtCardNameInput" type="text" maxlength="72" value="视频生成提示词.txt" required />
+            </label>
+            <label>
+              <span>备注标记前缀</span>
+              <input id="txtCardTagInput" type="text" maxlength="16" value="提示词文档" placeholder="如：私发提示词" />
+            </label>
+          </div>
+          <label class="live-photo-sound-row">
+            <input id="txtCardShowPreviewInput" type="checkbox" checked />
+            <span>露出前 2 行提示词微缩预览<small>关闭后仅显示文件名、文件大小/字数与底部领取备注</small></span>
+          </label>
+          <label id="txtCardContentField">
+            <span>文档内容（上传 TXT 自动填充，也可手动输入）</span>
+            <textarea id="txtCardContentInput" rows="3" maxlength="20000" placeholder="上传 .txt 后自动读取；若开启微缩预览，卡片上仅截取前 2 行展示…"></textarea>
+          </label>
+          <label>
+            <span>领取说明 / 备注文字</span>
+            <input id="txtCardRemarkInput" type="text" maxlength="100" value="需要完整提示词 TXT 文档可评论或私信，我私发给你" placeholder="如：需要这个提示词文档的话可私信我私发" />
+          </label>
+          <div class="live-photo-txt-presets" role="group" aria-label="常用备注快捷填入">
+            <button type="button" data-standalone-txt-preset="需要完整提示词 TXT 文档可评论或私信，我私发给你">私发给你们</button>
+            <button type="button" data-standalone-txt-preset="评论区留言「提示词」，私发完整 TXT 原文档">评论领 TXT</button>
+            <button type="button" data-standalone-txt-preset="同一份 TXT 提示词直出无抽卡 · 需要原文档可私信">直出无抽卡</button>
+          </div>
+          <div class="live-photo-actions">
+            <button id="txtCardCancelBtn" class="secondary-button" type="button">取消</button>
+            <button id="txtCardApplyBtn" class="primary-button" type="submit">
+              <i data-lucide="file-plus-2"></i>
+              <span id="txtCardApplyLabel">插入文档展示卡</span>
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 
@@ -1516,7 +1814,7 @@
     <script src="src/vendor/jszip.min.js?v=3.10.1"></script>
     <script src="src/vendor/mp4box.all.min.js?v=0.5.3" defer></script>
     <script src="src/vendor/mp4muxer.js?v=5.2.1" defer></script>
-    <script src="src/live-photo-browser.js?v=20260929-quote-block" defer></script>
+    <script src="src/live-photo-browser.js?v=20261223-live-orig-duration" defer></script>
     <script src="src/vendor/lucide.min.js?v=1.8.0"></script>
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
     <script>
@@ -1532,7 +1830,7 @@
         document.write('<script src="src/supabase.js?v=20261005-migration-zip"><\/script>');
       }
     </script>
-    <script src="src/site-shell.js?v=20261201-account-avatar"></script><script src="src/app.js?v=20261216-image-spacing-controls"></script>
-<script src="src/toolbar-layout.js?v=20261128-site"></script>
+    <script src="src/site-shell.js?v=20261201-account-avatar"></script><script src="src/app.js?v=20261223-live-orig-duration"></script>
+<script src="src/toolbar-layout.js?v=20261223-live-orig-duration"></script>
   <script src="src/avatar-upload.js?v=20261128-site"></script><script src="src/card-writing.js?v=20261201-caret-boundaries"></script><script src="src/workspace-layout.js?v=20261216-image-spacing-controls"></script><script src="src/home.js?v=20261128-site"></script></body>
 </html>

@@ -36,6 +36,7 @@
     const node=toolbar.querySelector(selector)?.closest('label');
     if(node)primary.append(node);
   }
+  take('#txtCardToolbarBtn');
   const obsidian = toolbar.querySelector('#obsidianImportMenu');
   if (obsidian) actions.append(obsidian);
   const header = document.getElementById('headerModeToggleBtn');

@@ -17,6 +17,8 @@
   const OUTPUT_HEIGHT = 1440;
   const OUTPUT_FPS = 30;
   const LIVE_DURATIONS = [3, 5, 8];
+  const MIN_LIVE_DURATION = 0.5;
+  const MAX_LIVE_DURATION = 60;
   const LIVE_SPEEDS = [1, 1.5, 2, 3];
   const WELL_RADIUS = 26;
   // 服务端等价设置是 libx264 CRF 18；1080x1440 30fps 下约 6Mbps 与之体积相当。
@@ -48,6 +50,8 @@
     let audioTrack = null;
     let description = null;
     let audioDescription = null;
+    let movieMatrix = null;
+    let paspRatio = 1;
 
     await new Promise((resolve, reject) => {
       let settled = false;
@@ -76,8 +80,12 @@
           fail("这个文件里没有找到画面轨道。");
           return;
         }
+        movieMatrix = file.moov?.mvhd?.matrix || null;
         const entries = file.getTrackById(track.id).mdia.minf.stbl.stsd.entries;
         for (const entry of entries) {
+          if (entry.pasp && entry.pasp.hSpacing > 0 && entry.pasp.vSpacing > 0) {
+            paspRatio = entry.pasp.hSpacing / entry.pasp.vSpacing;
+          }
           const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C;
           if (!box) continue;
           const stream = new window.DataStream(undefined, 0, window.DataStream.BIG_ENDIAN);
@@ -123,10 +131,113 @@
     });
 
     if (!samples.length) throw new Error("这段视频没有可用的画面帧。");
-    return { samples, track, description, audioSamples, audioTrack, audioDescription };
+    return { samples, track, description, movieMatrix, paspRatio, audioSamples, audioTrack, audioDescription };
   }
 
   /* ------------------------------------------------- 逐帧合成并编码成 MP4 */
+
+  function snapAxis(value) {
+    if (Math.abs(value - 1) < 1e-3) return 1;
+    if (Math.abs(value + 1) < 1e-3) return -1;
+    if (Math.abs(value) < 1e-3) return 0;
+    return value;
+  }
+
+  function parseIso2x2Matrix(matrix) {
+    if (!matrix || matrix.length < 5) return { a: 1, b: 0, c: 0, d: 1 };
+    const a = Number(matrix[0]) / 65536;
+    const b = Number(matrix[1]) / 65536;
+    const c = Number(matrix[3]) / 65536;
+    const d = Number(matrix[4]) / 65536;
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || !Number.isFinite(d)) {
+      return { a: 1, b: 0, c: 0, d: 1 };
+    }
+    if (Math.abs(a * d - b * c) < 1e-4) {
+      return { a: 1, b: 0, c: 0, d: 1 };
+    }
+    return { a, b, c, d };
+  }
+
+  /**
+   * 手机竖屏实拍视频（如 iPhone / Android 9:16 MOV、MP4）底层编码帧通常是横置的 1920×1080，
+   * 依靠容器里的 tkhd.matrix（或 mvhd.matrix）声明 90°/180°/270° 旋转或前置镜头镜像。
+   * HTML5 <video> 预览时会自动应用该矩阵，而 WebCodecs VideoDecoder 解出的是未旋转原始帧；
+   * 这里将 ISO 14496-12 行向量矩阵还原为正立显示宽高与单次 Canvas 仿射变换。
+   */
+  function resolveTrackOrientation(track, movieMatrix = null, paspRatio = 1) {
+    const codedW = Math.max(1, Number(track?.video?.width) || 1);
+    const codedH = Math.max(1, Number(track?.video?.height) || 1);
+    const par = Number.isFinite(paspRatio) && paspRatio > 0 ? paspRatio : 1;
+    const rawWidth = Math.max(1, Math.round(codedW * par));
+    const rawHeight = codedH;
+
+    const tk = parseIso2x2Matrix(track?.matrix);
+    const mv = parseIso2x2Matrix(movieMatrix);
+    const A = tk.a * mv.a + tk.b * mv.c;
+    const B = tk.a * mv.b + tk.b * mv.d;
+    const C = tk.c * mv.a + tk.d * mv.c;
+    const D = tk.c * mv.b + tk.d * mv.d;
+
+    const uLen = Math.hypot(A, B);
+    const vLen = Math.hypot(C, D);
+    const a = uLen > 1e-4 ? snapAxis(A / uLen) : 1;
+    const b = uLen > 1e-4 ? snapAxis(B / uLen) : 0;
+    const c = vLen > 1e-4 ? snapAxis(C / vLen) : 0;
+    const d = vLen > 1e-4 ? snapAxis(D / vLen) : 1;
+
+    const displayWidth = Math.max(1, Math.round(Math.abs(a) * rawWidth + Math.abs(c) * rawHeight));
+    const displayHeight = Math.max(1, Math.round(Math.abs(b) * rawWidth + Math.abs(d) * rawHeight));
+    const e = -Math.min(0, a * rawWidth, c * rawHeight, a * rawWidth + c * rawHeight);
+    const f = -Math.min(0, b * rawWidth, d * rawHeight, b * rawHeight + d * rawHeight);
+    const swapsAxes = Math.abs(b) > Math.abs(a);
+    const isIdentity = a === 1 && b === 0 && c === 0 && d === 1;
+
+    return {
+      codedWidth: codedW,
+      codedHeight: codedH,
+      rawWidth,
+      rawHeight,
+      displayWidth,
+      displayHeight,
+      a,
+      b,
+      c,
+      d,
+      e,
+      f,
+      swapsAxes,
+      isIdentity,
+    };
+  }
+
+  function drawOrientedSourceToWell(ctx, source, sourceW, sourceH, orientation, rect, wellW, wellH) {
+    const alreadyOriented = Boolean(
+      orientation.swapsAxes &&
+      orientation.rawWidth !== orientation.rawHeight &&
+      sourceW > 0 &&
+      sourceH > 0 &&
+      Math.sign(sourceW - sourceH) === Math.sign(orientation.displayWidth - orientation.displayHeight),
+    );
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    if (orientation.isIdentity || alreadyOriented) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, wellW, wellH);
+      return;
+    }
+    const sx = wellW / rect.width;
+    const sy = wellH / rect.height;
+    ctx.setTransform(
+      sx * orientation.a,
+      sy * orientation.b,
+      sx * orientation.c,
+      sy * orientation.d,
+      sx * (orientation.e - rect.x),
+      sy * (orientation.f - rect.y),
+    );
+    ctx.drawImage(source, 0, 0, orientation.rawWidth, orientation.rawHeight);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
 
   /** 复刻服务端的取景逻辑：有裁剪框就按裁剪框，否则按 focus 百分比做 cover。 */
   function sourceRect(videoWidth, videoHeight, crop, focusX, focusY, targetWidth, targetHeight) {
@@ -149,6 +260,414 @@
     };
   }
 
+  function clampNumber(value, min, max) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return min;
+    return Math.min(max, Math.max(min, num));
+  }
+
+  function fitBadgeText(ctx, text, maxWidth) {
+    const raw = String(text || "").trim();
+    if (!raw) return "";
+    if (ctx.measureText(raw).width <= maxWidth) return raw;
+    let low = 0;
+    let high = raw.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (ctx.measureText(`${raw.slice(0, mid)}…`).width <= maxWidth) low = mid;
+      else high = mid - 1;
+    }
+    return low > 0 ? `${raw.slice(0, low)}…` : "";
+  }
+
+  function drawCornerBadge(ctx, well, label, options = {}) {
+    const raw = String(label || "").trim();
+    if (!raw || !well || well.width < 36 || well.height < 28) return;
+    const prominent = Boolean(options.prominent);
+    const inset = clampInt(Math.round(Math.min(well.width, well.height) * (prominent ? 0.035 : 0.045)), 6, 16);
+    const fontSize = prominent
+      ? clampInt(Math.round(well.width * 0.032), 18, 26)
+      : clampInt(Math.round(well.width * 0.066), 14, 23);
+    const padX = Math.round(fontSize * 0.58);
+    const badgeHeight = Math.round(fontSize * 1.62);
+    const maxBadgeWidth = Math.max(24, well.width - inset * 2);
+    ctx.save();
+    ctx.font = `700 ${fontSize}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif`;
+    const fitted = fitBadgeText(ctx, raw, Math.max(12, maxBadgeWidth - padX * 2));
+    if (!fitted) {
+      ctx.restore();
+      return;
+    }
+    const textWidth = ctx.measureText(fitted).width;
+    const badgeWidth = Math.min(maxBadgeWidth, Math.ceil(textWidth + padX * 2));
+    const bx = well.x + inset;
+    const by = well.y + inset;
+    const radius = Math.min(badgeHeight / 2, 10);
+    ctx.beginPath();
+    ctx.roundRect(bx, by, badgeWidth, badgeHeight, radius);
+    ctx.fillStyle = prominent ? "rgba(15, 23, 42, 0.84)" : "rgba(15, 23, 42, 0.72)";
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.26)";
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(fitted, bx + padX, by + badgeHeight / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function resolveCellTiming(cell, durationSeconds, globalSpeed) {
+    const start = Math.max(0, Number(cell.start) || 0);
+    const hasExplicitEnd = Number.isFinite(Number(cell.end)) && Number(cell.end) > start + 0.05;
+    const nominalSpan = durationSeconds * globalSpeed;
+    const rawEnd = hasExplicitEnd ? Number(cell.end) : start + nominalSpan;
+    const clipSpan = Math.max(0.05, rawEnd - start);
+    // 如果用户把片段终点拉得比「成片时长 × 倍速」更长，自动把整段起落平滑压缩进成片时长；
+    // 如果片段比成片短（或某模型生成的视频较短），按设定倍速播放并在片段终点自然定格。
+    const effectiveSpeed = hasExplicitEnd && clipSpan > nominalSpan + 0.05
+      ? clipSpan / durationSeconds
+      : globalSpeed;
+    return {
+      start,
+      end: rawEnd,
+      hasExplicitEnd,
+      clipSpan,
+      effectiveSpeed,
+    };
+  }
+
+  function targetSourceTimeForCell(timing, outputSeconds, maxAvailableSeconds) {
+    const upper = Number.isFinite(maxAvailableSeconds) && maxAvailableSeconds > 0
+      ? Math.min(timing.end, Math.max(timing.start, maxAvailableSeconds - 0.001))
+      : timing.end;
+    return Math.min(upper, timing.start + outputSeconds * timing.effectiveSpeed);
+  }
+
+  /** WebM 等非 MP4 容器的兜底抽帧器：用离屏 <video> 逐帧取景并缩放至单格尺寸。 */
+  async function createVideoElementCellSampler(cell, timing) {
+    const url = URL.createObjectURL(cell.videoBlob);
+    const video = document.createElement("video");
+    video.src = url;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.style.cssText = "position:fixed;left:-9999px;width:2px;height:2px;opacity:0;pointer-events:none";
+    document.body.appendChild(video);
+    try {
+      await Promise.race([
+        new Promise((resolve, reject) => {
+          video.onloadeddata = resolve;
+          video.onerror = () => reject(new Error("无法加载这段视频画面。"));
+        }),
+        new Promise((_, reject) => window.setTimeout(() => reject(new Error("视频画面读取超时。")), 15000)),
+      ]);
+    } catch (error) {
+      video.removeAttribute("src");
+      video.remove();
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+
+    const available = Number(video.duration) || 0;
+    const vw = Number(video.videoWidth) || 1;
+    const vh = Number(video.videoHeight) || 1;
+    const wellW = Math.max(2, Math.round(cell.well.width));
+    const wellH = Math.max(2, Math.round(cell.well.height));
+    const rect = sourceRect(vw, vh, cell.crop, cell.focusX ?? 50, cell.focusY ?? 50, wellW, wellH);
+    const cellCanvas = new OffscreenCanvas(wellW, wellH);
+    const cellCtx = cellCanvas.getContext("2d", { alpha: false });
+    cellCtx.imageSmoothingEnabled = true;
+    cellCtx.imageSmoothingQuality = "high";
+    let lastSeekTime = -1;
+
+    async function seekTo(seconds) {
+      const clamped = clampNumber(seconds, 0, Math.max(0, available - 0.01));
+      if (lastSeekTime >= 0 && Math.abs(clamped - lastSeekTime) < 0.45 / OUTPUT_FPS) {
+        return cellCanvas;
+      }
+      lastSeekTime = clamped;
+      if (Math.abs(video.currentTime - clamped) >= 0.012) {
+        await new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            video.removeEventListener("seeked", finish);
+            resolve();
+          };
+          video.addEventListener("seeked", finish, { once: true });
+          video.currentTime = clamped;
+          window.setTimeout(finish, 900);
+        });
+      }
+      cellCtx.drawImage(video, rect.x, rect.y, rect.width, rect.height, 0, 0, wellW, wellH);
+      return cellCanvas;
+    }
+
+    return {
+      available,
+      audio: null,
+      async frameAt(outputSeconds) {
+        const target = targetSourceTimeForCell(timing, outputSeconds, available);
+        return seekTo(target);
+      },
+      close() {
+        video.pause();
+        video.removeAttribute("src");
+        video.remove();
+        URL.revokeObjectURL(url);
+      },
+    };
+  }
+
+  /**
+   * 按需背压解码单格视频：每次把硬件 VideoFrame 立即裁切进单格尺寸的 ImageBitmap 并立刻 close，
+   * 内存里每格最多只留几帧小位图，4 路 4K 视频并行合成也不会占满硬件解码器帧池。
+   */
+  async function createWebCodecsCellSampler(cell, timing, enforceFullSpan) {
+    let demuxed = null;
+    try {
+      demuxed = await demuxVideo(cell.videoBlob, timing.start, timing.end + 2 / OUTPUT_FPS);
+    } catch (error) {
+      // MP4Box 只解 ISO-BMFF（MP4 / MOV）；WebM 等格式自动回退到 <video> 抽帧合成。
+      if (/webm/i.test(cell.videoBlob?.type || "") || !cell.videoBlob?.type) {
+        return createVideoElementCellSampler(cell, timing);
+      }
+      try {
+        return await createVideoElementCellSampler(cell, timing);
+      } catch {
+        throw error;
+      }
+    }
+
+    const { samples, track, description, movieMatrix, paspRatio, audioSamples, audioTrack, audioDescription } = demuxed;
+    const available = track.duration / track.timescale;
+    if (enforceFullSpan && timing.start + timing.clipSpan > available + 0.35) {
+      throw new Error(
+        `${timing.effectiveSpeed === 1 ? "" : `${Number(timing.effectiveSpeed.toFixed(2))}× 倍速的 `}实况需要 ${timing.clipSpan.toFixed(1)} 秒素材，但视频从当前起点只剩 ${Math.max(0, available - timing.start).toFixed(2)} 秒。`,
+      );
+    }
+
+    const orientation = resolveTrackOrientation(track, movieMatrix, paspRatio);
+    const expectedW = Number(cell.videoWidth) || 0;
+    const expectedH = Number(cell.videoHeight) || 0;
+    const seiAxisMismatch =
+      orientation.isIdentity &&
+      orientation.displayWidth !== orientation.displayHeight &&
+      expectedW > 0 &&
+      expectedH > 0 &&
+      expectedW !== expectedH &&
+      Math.sign(orientation.displayWidth - orientation.displayHeight) !== Math.sign(expectedW - expectedH);
+    if (seiAxisMismatch && typeof document !== "undefined") {
+      try {
+        const videoSampler = await createVideoElementCellSampler(cell, timing);
+        videoSampler.audio = {
+          audioSamples,
+          audioTrack,
+          audioDescription,
+          startSeconds: timing.start,
+          endSeconds: timing.end,
+          effectiveSpeed: timing.effectiveSpeed,
+        };
+        return videoSampler;
+      } catch {
+        // 若离屏 <video> 抽帧不可用，则继续走下方 WebCodecs 并按解码帧宽高自适应。
+      }
+    }
+
+    const wellW = Math.max(2, Math.round(cell.well.width));
+    const wellH = Math.max(2, Math.round(cell.well.height));
+    const rect = sourceRect(
+      orientation.displayWidth,
+      orientation.displayHeight,
+      cell.crop,
+      cell.focusX ?? 50,
+      cell.focusY ?? 50,
+      wellW,
+      wellH,
+    );
+    const scratchCanvas = new OffscreenCanvas(wellW, wellH);
+    const scratchCtx = scratchCanvas.getContext("2d", { alpha: false });
+
+    const readyQueue = [];
+    let preStartEntry = null;
+    let decoderError = null;
+    let feedFinished = false;
+    let closed = false;
+    let wakeConsumer = null;
+    let wakeFeeder = null;
+
+    const notifyConsumer = () => {
+      if (wakeConsumer) {
+        const resolve = wakeConsumer;
+        wakeConsumer = null;
+        resolve();
+      }
+    };
+    const notifyFeeder = () => {
+      if (wakeFeeder) {
+        const resolve = wakeFeeder;
+        wakeFeeder = null;
+        resolve();
+      }
+    };
+
+    const renderFrameBitmap = (frame) => {
+      const fw = Number(frame.displayWidth || frame.codedWidth || orientation.rawWidth);
+      const fh = Number(frame.displayHeight || frame.codedHeight || orientation.rawHeight);
+      const activeRect = (
+        orientation.isIdentity &&
+        fw > 0 &&
+        fh > 0 &&
+        orientation.displayWidth !== orientation.displayHeight &&
+        Math.sign(fw - fh) !== Math.sign(orientation.displayWidth - orientation.displayHeight)
+      )
+        ? sourceRect(fw, fh, cell.crop, cell.focusX ?? 50, cell.focusY ?? 50, wellW, wellH)
+        : rect;
+      drawOrientedSourceToWell(scratchCtx, frame, fw, fh, orientation, activeRect, wellW, wellH);
+      return scratchCanvas.transferToImageBitmap();
+    };
+
+    const decoder = new window.VideoDecoder({
+      output: (frame) => {
+        try {
+          if (closed) return;
+          const ts = frame.timestamp / 1_000_000;
+          if (ts + 1e-4 < timing.start) {
+            preStartEntry?.bitmap?.close?.();
+            preStartEntry = { ts, bitmap: renderFrameBitmap(frame) };
+            return;
+          }
+          if (preStartEntry) {
+            // 若第一帧时间戳晚于 start，保留紧邻 start 前那一帧打底，避免首帧空白。
+            if (!readyQueue.length && ts > timing.start + 1e-4) {
+              readyQueue.push(preStartEntry);
+            } else {
+              preStartEntry.bitmap?.close?.();
+            }
+            preStartEntry = null;
+          }
+          readyQueue.push({ ts, bitmap: renderFrameBitmap(frame) });
+          notifyConsumer();
+        } finally {
+          frame.close();
+        }
+      },
+      error: (error) => {
+        decoderError = error;
+        feedFinished = true;
+        notifyConsumer();
+        notifyFeeder();
+      },
+    });
+
+    decoder.configure({
+      codec: track.codec,
+      codedWidth: track.video.width,
+      codedHeight: track.video.height,
+      ...(description ? { description } : {}),
+    });
+
+    let firstIndex = 0;
+    for (let index = 0; index < samples.length; index += 1) {
+      const seconds = samples[index].cts / samples[index].timescale;
+      if (seconds > timing.start) break;
+      if (samples[index].is_sync) firstIndex = index;
+    }
+    const maxEndSeconds = Math.min(available + 0.1, timing.end) + 2 / OUTPUT_FPS;
+
+    const feederPromise = (async () => {
+      try {
+        for (let index = firstIndex; index < samples.length; index += 1) {
+          if (closed || decoderError) break;
+          const sample = samples[index];
+          if (sample.cts / sample.timescale > maxEndSeconds) break;
+          while (!closed && !decoderError && (readyQueue.length >= 6 || decoder.decodeQueueSize >= 8)) {
+            await new Promise((resolve) => { wakeFeeder = resolve; });
+          }
+          if (closed || decoderError) break;
+          decoder.decode(new EncodedVideoChunk({
+            type: sample.is_sync ? "key" : "delta",
+            timestamp: Math.round((sample.cts * 1_000_000) / sample.timescale),
+            duration: Math.round((sample.duration * 1_000_000) / sample.timescale),
+            data: sample.data,
+          }));
+        }
+        if (!closed && !decoderError && decoder.state === "configured") {
+          await decoder.flush();
+        }
+      } catch (error) {
+        if (!closed) decoderError = error;
+      } finally {
+        if (!readyQueue.length && preStartEntry) {
+          readyQueue.push(preStartEntry);
+          preStartEntry = null;
+        } else if (preStartEntry) {
+          preStartEntry.bitmap?.close?.();
+          preStartEntry = null;
+        }
+        feedFinished = true;
+        notifyConsumer();
+      }
+    })();
+
+    let currentEntry = null;
+
+    return {
+      available,
+      audio: {
+        audioSamples,
+        audioTrack,
+        audioDescription,
+        startSeconds: timing.start,
+        endSeconds: timing.end,
+        effectiveSpeed: timing.effectiveSpeed,
+      },
+      async frameAt(outputSeconds) {
+        const target = targetSourceTimeForCell(timing, outputSeconds, available);
+        while (true) {
+          if (decoderError) throw new Error("这段视频的画面无法解码，请换一段视频。");
+          if (readyQueue.length) {
+            if (!currentEntry) {
+              currentEntry = readyQueue.shift();
+              notifyFeeder();
+              continue;
+            }
+            if (readyQueue[0].ts <= target + 1e-4) {
+              currentEntry.bitmap?.close?.();
+              currentEntry = readyQueue.shift();
+              notifyFeeder();
+              continue;
+            }
+            return currentEntry.bitmap;
+          }
+          if (feedFinished) {
+            if (currentEntry) return currentEntry.bitmap;
+            throw new Error("所选片段没有取到画面，请调整起止时间后重试。");
+          }
+          await new Promise((resolve) => { wakeConsumer = resolve; });
+        }
+      },
+      async close() {
+        closed = true;
+        notifyFeeder();
+        notifyConsumer();
+        await feederPromise.catch(() => undefined);
+        try {
+          if (decoder.state !== "closed") decoder.close();
+        } catch { /* ignore */ }
+        currentEntry?.bitmap?.close?.();
+        currentEntry = null;
+        preStartEntry?.bitmap?.close?.();
+        preStartEntry = null;
+        while (readyQueue.length) {
+          readyQueue.shift()?.bitmap?.close?.();
+        }
+      },
+    };
+  }
+
   async function pickCodec() {
     for (const codec of CODEC_CANDIDATES) {
       try {
@@ -167,16 +686,21 @@
     throw new Error("当前浏览器不支持在本地生成实况视频。");
   }
 
-  async function composeLiveVideo(options) {
-    const { samples, track, description, audioSamples, audioTrack, audioDescription,
-            pageBitmap, well, crop, focusX, focusY, startSeconds, durationSeconds, speed = 1,
-            coverOffsetSeconds, keepSound, onProgress } = options;
-    // 倍速：成片仍是 durationSeconds，只是从源视频里取用 durationSeconds × speed 这么长的一段。
-    const sourceSpanSeconds = durationSeconds * speed;
+  async function composeMultiCellLiveVideo(options) {
+    const {
+      cells,
+      samplers,
+      pageBitmap,
+      durationSeconds,
+      speed = 1,
+      coverOffsetSeconds,
+      keepSound,
+      gridTopLeftLabel = "",
+      gridBounds = null,
+      onProgress,
+    } = options;
     const codec = await pickCodec();
-    const wantFrames = Math.round(durationSeconds * OUTPUT_FPS);
-    // 封面帧直接从合成过程里截，不要再用 <video> 去读刚生成的 MOV：
-    // moov 写在文件尾，部分浏览器根本加载不了，而且那是一次没必要的解码往返。
+    const wantFrames = Math.max(1, Math.round(durationSeconds * OUTPUT_FPS));
     const coverFrameIndex = clampInt(Math.round(coverOffsetSeconds * OUTPUT_FPS), 0, wantFrames - 1);
     let coverBlobPromise = null;
 
@@ -185,24 +709,28 @@
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = "high";
 
-    // 源是 AAC 就把音轨原样搬进成片；其它编码（少见）宁可静音也不做有损转码。
-    // 音频是不解码直通的，变速就得重采样重编码，代价太大：倍速时直接静音。
+    const primaryAudio = samplers[0]?.audio || null;
     const canCopyAudio = Boolean(
-      keepSound && speed === 1 && audioTrack && audioSamples?.length && audioDescription &&
-      /mp4a/i.test(String(audioTrack.codec || "")),
+      keepSound &&
+      speed === 1 &&
+      primaryAudio &&
+      Math.abs((primaryAudio.effectiveSpeed || 1) - 1) < 0.02 &&
+      primaryAudio.audioTrack &&
+      primaryAudio.audioSamples?.length &&
+      primaryAudio.audioDescription &&
+      /mp4a/i.test(String(primaryAudio.audioTrack.codec || "")),
     );
+
     const muxer = new window.Mp4Muxer.Muxer({
       target: new window.Mp4Muxer.ArrayBufferTarget(),
       video: { codec: "avc", width: OUTPUT_WIDTH, height: OUTPUT_HEIGHT, frameRate: OUTPUT_FPS },
       ...(canCopyAudio ? {
         audio: {
           codec: "aac",
-          numberOfChannels: audioTrack.audio?.channel_count || 2,
-          sampleRate: audioTrack.audio?.sample_rate || 44100,
+          numberOfChannels: primaryAudio.audioTrack.audio?.channel_count || 2,
+          sampleRate: primaryAudio.audioTrack.audio?.sample_rate || 44100,
         },
       } : {}),
-      // moov 放在 mdat 之后：稍后往 moov 里插入 meta 时，mdat 位置不变，
-      // stco 记录的样本偏移就仍然有效，不必逐条改写。
       fastStart: false,
     });
 
@@ -220,109 +748,79 @@
       latencyMode: "quality",
     });
 
-    const rect = sourceRect(track.video.width, track.video.height, crop, focusX, focusY, well.width, well.height);
     let kept = 0;
-    let decoderError = null;
+    for (let frameIndex = 0; frameIndex < wantFrames; frameIndex += 1) {
+      if (encoderError) break;
+      const outputSeconds = frameIndex / OUTPUT_FPS;
+      const bitmaps = await Promise.all(samplers.map((sampler) => sampler.frameAt(outputSeconds)));
 
-    const startMicros = Math.round(startSeconds * 1_000_000);
-    const decoder = new window.VideoDecoder({
-      output: (frame) => {
-        try {
-          // start 之前的帧只是用来建立参考帧，不参与合成。
-          if (kept >= wantFrames || frame.timestamp < startMicros) return;
-          const frameSeconds = frame.timestamp / 1_000_000;
-          // 成片第 kept 帧对应的源时间；倍速越高，两帧之间跨过的源时间越长，
-          // 中间的帧直接跳过。按源时间取帧而不是按解码顺序，倍速才准。
-          while (kept < wantFrames && frameSeconds + 1e-6 >= startSeconds + (kept * speed) / OUTPUT_FPS) {
-            context.drawImage(pageBitmap, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
-            context.save();
-            context.beginPath();
-            context.roundRect(well.x, well.y, well.width, well.height, WELL_RADIUS);
-            context.clip();
-            context.drawImage(frame, rect.x, rect.y, rect.width, rect.height, well.x, well.y, well.width, well.height);
-            context.restore();
-            if (kept === coverFrameIndex) {
-              coverBlobPromise = canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 });
-            }
-            const composed = new VideoFrame(canvas, {
-              timestamp: Math.round((kept * 1_000_000) / OUTPUT_FPS),
-              duration: Math.round(1_000_000 / OUTPUT_FPS),
-            });
-            encoder.encode(composed, { keyFrame: kept % OUTPUT_FPS === 0 });
-            composed.close();
-            kept += 1;
-            if (kept % 15 === 0) onProgress?.(kept / wantFrames);
-          }
-        } finally {
-          frame.close();
+      context.drawImage(pageBitmap, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+      for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+        const cell = cells[cellIndex];
+        const well = cell.well;
+        const bitmap = bitmaps[cellIndex];
+        const radius = Number.isFinite(Number(well.radius)) ? Number(well.radius) : WELL_RADIUS;
+        context.save();
+        context.beginPath();
+        context.roundRect(well.x, well.y, well.width, well.height, Math.max(0, radius));
+        context.clip();
+        context.drawImage(bitmap, 0, 0, well.width, well.height, well.x, well.y, well.width, well.height);
+        if (cell.topLeftLabel) {
+          drawCornerBadge(context, well, cell.topLeftLabel);
         }
-      },
-      error: (error) => { decoderError = error; },
-    });
-    decoder.configure({
-      codec: track.codec,
-      codedWidth: track.video.width,
-      codedHeight: track.video.height,
-      ...(description ? { description } : {}),
-    });
+        context.restore();
+      }
+      if (gridTopLeftLabel && gridBounds) {
+        drawCornerBadge(context, gridBounds, gridTopLeftLabel, { prominent: true });
+      }
 
-    // 从 start 之前最近的关键帧开始送样：再往前的帧对结果没有影响，
-    // 但少了这个关键帧，起点之后的 P 帧就没有参考可用。
-    let firstIndex = 0;
-    for (let index = 0; index < samples.length; index += 1) {
-      const seconds = samples[index].cts / samples[index].timescale;
-      if (seconds > startSeconds) break;
-      if (samples[index].is_sync) firstIndex = index;
-    }
-    // 末尾多送一点，避免解码器因缺少后续样本而少吐最后一帧。
-    const endSeconds = startSeconds + sourceSpanSeconds + 2 / OUTPUT_FPS;
-    for (let index = firstIndex; index < samples.length; index += 1) {
-      if (kept >= wantFrames) break;
-      const sample = samples[index];
-      if (sample.cts / sample.timescale > endSeconds) break;
-      decoder.decode(new EncodedVideoChunk({
-        type: sample.is_sync ? "key" : "delta",
-        timestamp: Math.round((sample.cts * 1_000_000) / sample.timescale),
-        duration: Math.round((sample.duration * 1_000_000) / sample.timescale),
-        data: sample.data,
-      }));
+      if (frameIndex === coverFrameIndex) {
+        coverBlobPromise = canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 });
+      }
+      while (encoder.encodeQueueSize > 10 && !encoderError) {
+        await new Promise((resolve) => window.setTimeout(resolve, 4));
+      }
+      const composed = new VideoFrame(canvas, {
+        timestamp: Math.round((frameIndex * 1_000_000) / OUTPUT_FPS),
+        duration: Math.round(1_000_000 / OUTPUT_FPS),
+      });
+      encoder.encode(composed, { keyFrame: frameIndex % OUTPUT_FPS === 0 });
+      composed.close();
+      kept += 1;
+      if (kept % 12 === 0) onProgress?.(kept / wantFrames);
     }
 
-    await decoder.flush();
-    decoder.close();
-    if (decoderError) throw new Error("这段视频的画面无法解码，请换一段视频。");
     if (!kept) throw new Error("所选片段没有取到画面，请调整开始时间后重试。");
-
     await encoder.flush();
     encoder.close();
     if (encoderError) throw new Error("实况视频编码失败，请重试。");
 
-    // 音频直通：只挑所选时间窗内的样本，不解码也不重编码。
-    // 时间戳要以「第一个保留的音频样本」为零点——muxer 要求每条轨道从 0 开始，
-    // 而音频样本边界和 start 通常对不齐（差几十毫秒，听感上无影响）。
     if (canCopyAudio) {
-      const endSeconds = startSeconds + durationSeconds;
-      const kept = audioSamples.filter((sample) => {
+      const audioStart = primaryAudio.startSeconds;
+      const audioEnd = Math.min(primaryAudio.endSeconds, audioStart + durationSeconds);
+      const keptAudio = primaryAudio.audioSamples.filter((sample) => {
         const seconds = sample.cts / sample.timescale;
-        return seconds >= startSeconds && seconds < endSeconds;
+        return seconds >= audioStart && seconds < audioEnd;
       });
-      if (kept.length) {
-        const baseSeconds = kept[0].cts / kept[0].timescale;
-        kept.forEach((sample, index) => {
+      if (keptAudio.length) {
+        const baseSeconds = keptAudio[0].cts / keptAudio[0].timescale;
+        keptAudio.forEach((sample, index) => {
           const chunk = new EncodedAudioChunk({
             type: "key",
             timestamp: Math.round(((sample.cts / sample.timescale) - baseSeconds) * 1_000_000),
             duration: Math.round((sample.duration / sample.timescale) * 1_000_000),
             data: sample.data,
           });
-          muxer.addAudioChunk(chunk, index === 0 ? { decoderConfig: { description: audioDescription } } : undefined);
+          muxer.addAudioChunk(
+            chunk,
+            index === 0 ? { decoderConfig: { description: primaryAudio.audioDescription } } : undefined,
+          );
         });
       }
     }
 
     muxer.finalize();
     onProgress?.(1);
-    // 极短片段可能还没走到封面帧位置就结束了，退回最后一帧。
     if (!coverBlobPromise) coverBlobPromise = canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 });
     return { buffer: muxer.target.buffer, frames: kept, coverBlob: await coverBlobPromise };
   }
@@ -493,54 +991,96 @@
       videoBlob,
       pageCanvas,
       well,
+      cells: rawCells = null,
       durationSeconds: requestedDuration = 5,
       speed: requestedSpeed = 1,
       start = 0,
+      end = null,
       coverOffset = 0.2,
       focusX = 50,
       focusY = 50,
       crop = null,
+      videoWidth = 0,
+      videoHeight = 0,
+      topLeftLabel = "",
+      gridTopLeftLabel = "",
+      gridBounds = null,
       sound = true,
       title = "live-photo",
       onProgress = null,
     } = options;
 
-    if (!supported()) throw new Error("当前浏览器不支持在本地生成实况，请改用云端生成。");
-    const durationSeconds = LIVE_DURATIONS.includes(Number(requestedDuration)) ? Number(requestedDuration) : 5;
+    if (!supported()) throw new Error("当前浏览器不支持在本地生成实况，请改用本机服务生成。");
+    const parsedDuration = Number(requestedDuration);
+    const durationSeconds = Number.isFinite(parsedDuration) && parsedDuration >= 0.4
+      ? clampNumber(parsedDuration, MIN_LIVE_DURATION, MAX_LIVE_DURATION)
+      : 5;
     const speed = LIVE_SPEEDS.includes(Number(requestedSpeed)) ? Number(requestedSpeed) : 1;
-    const sourceSpanSeconds = durationSeconds * speed;
-    const suffix = `${durationSeconds}S${speed === 1 ? "" : `_${String(speed).replace(".", "_")}X`}`;
+    const durLabel = String(Number(durationSeconds.toFixed(1))).replace(".", "_");
+    const suffix = `${durLabel}S${speed === 1 ? "" : `_${String(speed).replace(".", "_")}X`}`;
 
-    onProgress?.({ stage: "demux", progress: 6, detail: "正在读取视频画面…" });
-    // 只解出所选时间窗，末尾留两帧余量给解码器补参考帧。
-    const { samples, track, description, audioSamples, audioTrack, audioDescription } =
-      await demuxVideo(videoBlob, start, start + sourceSpanSeconds + 2 / OUTPUT_FPS);
+    const isMultiCell = Array.isArray(rawCells) && rawCells.length > 0;
+    const cells = isMultiCell
+      ? rawCells
+      : [{
+          videoBlob,
+          well,
+          start,
+          end,
+          crop,
+          focusX,
+          focusY,
+          videoWidth,
+          videoHeight,
+          topLeftLabel,
+        }];
 
-    const available = track.duration / track.timescale;
-    if (start + sourceSpanSeconds > available + 0.05) {
-      throw new Error(`${speed === 1 ? "" : `${speed}× 倍速的 `}${durationSeconds} 秒实况需要 ${sourceSpanSeconds.toFixed(1)} 秒素材，但视频从当前起点只剩 ${Math.max(0, available - start).toFixed(2)} 秒。`);
+    if (!cells.length || cells.some((item) => !item?.videoBlob || !item?.well)) {
+      throw new Error("实况视频素材不完整，请重新检查已上传的视频。");
     }
 
-    onProgress?.({ stage: "compose", progress: 14, detail: "正在合成卡片与实况画面…" });
-    const pageBitmap = await createImageBitmap(pageCanvas);
+    onProgress?.({
+      stage: "demux",
+      progress: 6,
+      detail: cells.length > 1 ? `正在读取 ${cells.length} 段拼图视频画面…` : "正在读取视频画面…",
+    });
+
+    const enforceLegacySingleSpan = !isMultiCell && !(Number.isFinite(Number(end)) && Number(end) > Number(start) + 0.05);
+    const samplers = [];
+    let pageBitmap = null;
     let composed;
     try {
-      composed = await composeLiveVideo({
-        samples, track, description, audioSamples, audioTrack, audioDescription,
-        pageBitmap, well, crop, focusX, focusY,
-        startSeconds: start,
+      for (const cell of cells) {
+        const timing = resolveCellTiming(cell, durationSeconds, speed);
+        const sampler = await createWebCodecsCellSampler(cell, timing, enforceLegacySingleSpan);
+        samplers.push(sampler);
+      }
+
+      onProgress?.({
+        stage: "compose",
+        progress: 16,
+        detail: cells.length > 1 ? "正在合成四宫格卡片与实况画面…" : "正在合成卡片与实况画面…",
+      });
+      pageBitmap = await createImageBitmap(pageCanvas);
+      composed = await composeMultiCellLiveVideo({
+        cells,
+        samplers,
+        pageBitmap,
         durationSeconds,
         speed,
         coverOffsetSeconds: coverOffset,
         keepSound: sound,
+        gridTopLeftLabel,
+        gridBounds,
         onProgress: (ratio) => onProgress?.({
           stage: "compose",
-          progress: 14 + Math.round(ratio * 60),
-          detail: "正在合成卡片与实况画面…",
+          progress: 16 + Math.round(ratio * 58),
+          detail: cells.length > 1 ? "正在合成四宫格卡片与实况画面…" : "正在合成卡片与实况画面…",
         }),
       });
     } finally {
-      pageBitmap.close?.();
+      pageBitmap?.close?.();
+      await Promise.all(samplers.map((sampler) => Promise.resolve(sampler.close?.()).catch(() => undefined)));
     }
 
     onProgress?.({ stage: "package", progress: 80, detail: "正在写入实况标记…" });
@@ -620,7 +1160,8 @@
   }
 
   window.WriteThenPublishBrowserLivePhoto = {
-    supported, renderLivePhoto, canShareLive, shareLive,
+    supported, renderLivePhoto, canShareLive, shareLive, drawCornerBadge,
+    resolveTrackOrientation, drawOrientedSourceToWell, sourceRect,
     OUTPUT_WIDTH, OUTPUT_HEIGHT,
   };
 })();

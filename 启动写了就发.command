@@ -1,6 +1,6 @@
 #!/bin/zsh
 
-PROJECT_DIR="/Users/iamcora/Documents/开发/write-then-publish"
+PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 STATUS_URL="http://127.0.0.1:5173/api/live-photo/status"
 
 cd "$PROJECT_DIR" || exit 1
