@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import base64
 import binascii
-import cgi
+import email.parser
+import email.policy
 import html as html_module
+import io
+import ipaddress
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -16,6 +20,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 import zipfile
 from datetime import datetime
@@ -23,6 +30,74 @@ from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+try:
+    import cgi  # type: ignore[deprecated]
+except ModuleNotFoundError:  # Python 3.13+ PEP 594
+    cgi = None  # type: ignore[assignment]
+
+
+class _MultipartField:
+    def __init__(self, name: str, raw_bytes: bytes, filename: str | None) -> None:
+        self.name = name
+        self.filename = filename
+        if filename is not None:
+            self.file: io.BytesIO | None = io.BytesIO(raw_bytes)
+            self.value: Any = raw_bytes
+        else:
+            self.file = None
+            self.value = raw_bytes.decode("utf-8", errors="replace")
+
+
+class _MultipartForm:
+    def __init__(self, fields: list[_MultipartField]) -> None:
+        self.list = fields
+        self._by_name: dict[str, list[_MultipartField]] = {}
+        for item in fields:
+            self._by_name.setdefault(item.name, []).append(item)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and key in self._by_name
+
+    def __getitem__(self, key: str) -> _MultipartField | list[_MultipartField]:
+        items = self._by_name[key]
+        return items[0] if len(items) == 1 else items
+
+    def getfirst(self, key: str, default: Any = None) -> Any:
+        items = self._by_name.get(key)
+        if not items:
+            return default
+        return items[0].value
+
+
+def parse_multipart_form(rfile: Any, headers: Any, content_type: str, length: int) -> Any:
+    if cgi is not None:
+        return cgi.FieldStorage(
+            fp=rfile,
+            headers=headers,
+            environ={
+                "REQUEST_METHOD": "POST",
+                "CONTENT_TYPE": content_type,
+                "CONTENT_LENGTH": str(length),
+            },
+            keep_blank_values=True,
+        )
+    raw_body = rfile.read(length)
+    header_block = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
+    msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(header_block + raw_body)
+    if not msg.is_multipart():
+        raise ValueError("实况导出请求不是有效的 multipart 表单。")
+    fields: list[_MultipartField] = []
+    for part in msg.iter_parts():
+        if part.get_content_disposition() != "form-data":
+            continue
+        field_name = part.get_param("name", header="content-disposition")
+        if not field_name:
+            continue
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        fields.append(_MultipartField(str(field_name), payload, filename))
+    return _MultipartForm(fields)
 
 
 ROOT = Path(__file__).resolve().parent
@@ -39,7 +114,7 @@ ENQUEUE_SCRIPT = Path(
 ).expanduser()
 MAX_REQUEST_BYTES = 80 * 1024 * 1024
 MAX_IMAGE_BYTES = 30 * 1024 * 1024
-MAX_LIVE_PHOTO_REQUEST_BYTES = 350 * 1024 * 1024
+MAX_LIVE_PHOTO_REQUEST_BYTES = 700 * 1024 * 1024
 MAX_LIVE_OVERLAY_BYTES = 12 * 1024 * 1024
 MAX_BATCH_EXPORT_BYTES = 300 * 1024 * 1024
 LIVE_PHOTO_OUTPUT_ROOT = Path(
@@ -336,9 +411,10 @@ def render_live_photo(form: Any) -> dict[str, Any]:
     platform_key = str(form.getfirst("platform", "xhs")).strip().lower()
     fallback = LIVE_PHOTO_PLATFORMS.get(platform_key, {"duration": 5.0})
     raw_duration = form.getfirst("duration")
-    duration_value = float(raw_duration) if raw_duration not in (None, "") else fallback["duration"]
-    if duration_value not in LIVE_PHOTO_DURATIONS:
-        raise ValueError("实况时长只能是 3、5 或 8 秒。")
+    if raw_duration not in (None, ""):
+        duration_value = parse_float(str(raw_duration), "实况时长", 0.5, 60.0)
+    else:
+        duration_value = float(fallback["duration"])
     raw_speed = form.getfirst("speed")
     speed_value = float(raw_speed) if raw_speed not in (None, "") else 1.0
     if speed_value not in LIVE_PHOTO_SPEEDS:
@@ -365,31 +441,28 @@ def render_live_photo(form: Any) -> dict[str, Any]:
     title = str(form.getfirst("title", "")).strip()[:48]
     reveal = str(form.getfirst("reveal", "1")).strip() != "0"
     keep_sound = str(form.getfirst("sound", "1")).strip() != "0"
+    raw_grid_cells = form.getfirst("grid_cells", "")
+    is_grid_request = bool(str(raw_grid_cells or "").strip())
     video_field = form["video"] if "video" in form else None
-    if video_field is None or isinstance(video_field, list):
+    if not is_grid_request and (video_field is None or isinstance(video_field, list)):
         raise ValueError("请选择一个视频。")
 
     job_id = uuid.uuid4().hex[:12]
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     stem = safe_live_photo_stem(title, "live-photo")
     speed_tag = "" if platform["speed"] == 1 else f"_{platform['speed']:g}X".replace(".", "_")
-    file_stem = f"{stem}_{platform['duration']:g}S{speed_tag}_LIVE"
+    dur_tag = f"{platform['duration']:.1f}".rstrip("0").rstrip(".").replace(".", "_")
+    file_stem = f"{stem}_{dur_tag}S{speed_tag}_LIVE"
     job_dir = LIVE_PHOTO_OUTPUT_ROOT / f"{timestamp}-{job_id[:6]}-{stem}"
     job_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
 
     try:
         with tempfile.TemporaryDirectory(prefix="write-then-publish-live-") as temp_name:
             temp_dir = Path(temp_name)
-            temporary_source = temp_dir / "source.upload"
-            header = write_uploaded_file(
-                video_field,
-                temporary_source,
-                MAX_LIVE_PHOTO_REQUEST_BYTES,
-                "视频",
-            )
-            source_extension = validate_video_header(header)
-            source_path = temporary_source.with_suffix(source_extension)
-            temporary_source.rename(source_path)
+            target_duration = float(platform["duration"])
+            speed = float(platform["speed"])
+            mov_path = job_dir / f"{file_stem}.MOV"
+            jpg_path = job_dir / f"{file_stem}.JPG"
 
             overlay_path: Path | None = None
             if "overlay" in form:
@@ -405,125 +478,274 @@ def render_live_photo(form: Any) -> dict[str, Any]:
                     if not overlay_header.startswith(b"\x89PNG\r\n\x1a\n"):
                         raise ValueError("标题图层不是有效 PNG。")
 
-            page_path: Path | None = None
-            mask_path: Path | None = None
-            well_geometry: tuple[int, int, int, int] | None = None
-            if "page" in form:
-                page_field = form["page"]
-                if not isinstance(page_field, list) and getattr(page_field, "file", None):
-                    page_path = temp_dir / "page.png"
-                    page_header = write_uploaded_file(
-                        page_field,
-                        page_path,
-                        MAX_LIVE_OVERLAY_BYTES,
-                        "卡片页面",
-                    )
-                    if not page_header.startswith(b"\x89PNG\r\n\x1a\n"):
-                        raise ValueError("卡片页面不是有效 PNG。")
-                    well_x = round(parse_float(form.getfirst("well_x", "0"), "实况横向位置", 0, 1080))
-                    well_y = round(parse_float(form.getfirst("well_y", "0"), "实况纵向位置", 0, 1440))
-                    well_width = round(parse_float(form.getfirst("well_width", "1080"), "实况宽度", 40, 1080))
-                    well_height = round(parse_float(form.getfirst("well_height", "1440"), "实况高度", 40, 1440))
-                    if well_x + well_width > 1080 or well_y + well_height > 1440:
-                        raise ValueError("实况素材超出卡片页面，请返回编辑器调整尺寸。")
-                    well_geometry = (well_x, well_y, well_width, well_height)
-                    if "mask" in form:
-                        mask_field = form["mask"]
-                        if not isinstance(mask_field, list) and getattr(mask_field, "file", None):
-                            mask_path = temp_dir / "mask.png"
-                            mask_header = write_uploaded_file(
-                                mask_field,
-                                mask_path,
-                                MAX_LIVE_OVERLAY_BYTES,
-                                "实况圆角遮罩",
-                            )
-                            if not mask_header.startswith(b"\x89PNG\r\n\x1a\n"):
-                                raise ValueError("实况圆角遮罩不是有效 PNG。")
+            if is_grid_request:
+                try:
+                    parsed_cells = json.loads(str(raw_grid_cells))
+                except json.JSONDecodeError as exc:
+                    raise ValueError("拼图视频配置格式错误。") from exc
+                if not isinstance(parsed_cells, list) or not (1 <= len(parsed_cells) <= 4):
+                    raise ValueError("拼图视频数量需要在 1 到 4 段之间。")
+                if "page" not in form or isinstance(form["page"], list) or not getattr(form["page"], "file", None):
+                    raise ValueError("拼图实况缺少卡片底图。")
+                page_path = temp_dir / "page.png"
+                page_header = write_uploaded_file(form["page"], page_path, MAX_LIVE_OVERLAY_BYTES, "卡片页面")
+                if not page_header.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise ValueError("卡片页面不是有效 PNG。")
 
-            media = probe_video(source_path)
-            target_duration = float(platform["duration"])
-            speed = float(platform["speed"])
-            # 倍速：成片仍是 target_duration，但要从原片里取用这么长的一段。
-            source_span = target_duration * speed
-            # iPhone 实况本身就是 30fps，源视频更高帧率只会成倍拉长编码时间和文件体积。
-            output_fps = min(LIVE_PHOTO_MAX_FPS, float(media["fps"]))
-            if start + source_span > media["duration"] + 0.03:
-                raise ValueError(
-                    f"所选片段需要 {source_span:g} 秒素材，但视频从当前起点只剩 "
-                    f"{max(0, media['duration'] - start):.2f} 秒。"
-                )
+                command = [
+                    command_path("ffmpeg"),
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-loop",
+                    "1",
+                    "-i",
+                    str(page_path),
+                ]
+                filter_parts = ["[0:v]scale=1080:1440:flags=lanczos,format=rgba[bg0]"]
+                input_cursor = 1
+                output_fps = LIVE_PHOTO_MAX_FPS
+                primary_cell_normal_speed = True
 
-            speed_filter = "" if speed == 1 else f"setpts=PTS/{speed:g},"
-            if speed != 1:
-                keep_sound = False
-            mov_path = job_dir / f"{file_stem}.MOV"
-            jpg_path = job_dir / f"{file_stem}.JPG"
-            output_width = well_geometry[2] if well_geometry else 1080
-            output_height = well_geometry[3] if well_geometry else 1440
-            if crop_values:
-                crop_x, crop_y, crop_width, crop_height = crop_values
-                base_filter = (
-                    f"crop=iw*{crop_width:.8f}:ih*{crop_height:.8f}:iw*{crop_x:.8f}:ih*{crop_y:.8f},"
-                    f"scale={output_width}:{output_height}:flags=lanczos,"
-                    f"{speed_filter}fps={output_fps:.6f},setsar=1"
-                )
+                for idx, cell_spec in enumerate(parsed_cells):
+                    if not isinstance(cell_spec, dict):
+                        raise ValueError("拼图单格参数格式错误。")
+                    v_key = f"video_{idx}"
+                    v_field = form[v_key] if v_key in form else None
+                    if v_field is None or isinstance(v_field, list):
+                        raise ValueError(f"第 {idx + 1} 格缺少视频文件。")
+                    temp_upload = temp_dir / f"source_{idx}.upload"
+                    v_header = write_uploaded_file(v_field, temp_upload, MAX_LIVE_PHOTO_REQUEST_BYTES, f"第 {idx + 1} 段视频")
+                    v_ext = validate_video_header(v_header)
+                    v_path = temp_upload.with_suffix(v_ext)
+                    temp_upload.rename(v_path)
+                    v_media = probe_video(v_path)
+                    output_fps = min(output_fps, float(v_media["fps"]))
+
+                    c_start = parse_float(cell_spec.get("start", 0), f"第 {idx + 1} 段起点", 0, 1800)
+                    c_start = min(c_start, max(0.0, float(v_media["duration"]) - 0.05))
+                    raw_end = cell_spec.get("end")
+                    nominal_span = target_duration * speed
+                    if raw_end is not None and str(raw_end).strip() != "":
+                        c_end = parse_float(raw_end, f"第 {idx + 1} 段终点", c_start + 0.05, 1805)
+                    else:
+                        c_end = c_start + nominal_span
+                    c_end = min(float(v_media["duration"]), max(c_start + 0.05, c_end))
+                    clip_span = max(0.05, c_end - c_start)
+                    eff_speed = (clip_span / target_duration) if (raw_end is not None and clip_span > nominal_span + 0.05) else speed
+                    if idx == 0 and abs(eff_speed - 1.0) > 0.02:
+                        primary_cell_normal_speed = False
+
+                    wx = round(parse_float(cell_spec.get("well_x", 0), "格横向位置", 0, 1080))
+                    wy = round(parse_float(cell_spec.get("well_y", 0), "格纵向位置", 0, 1440))
+                    ww = round(parse_float(cell_spec.get("well_width", 240), "格宽度", 24, 1080))
+                    wh = round(parse_float(cell_spec.get("well_height", 240), "格高度", 24, 1440))
+                    if wx + ww > 1080 or wy + wh > 1440:
+                        raise ValueError("拼图画面超出卡片范围，请返回编辑器调整。")
+
+                    vid_input_idx = input_cursor
+                    input_cursor += 1
+                    command.extend(["-ss", f"{c_start:.3f}", "-to", f"{c_end:.3f}", "-i", str(v_path)])
+
+                    mask_input_idx: int | None = None
+                    m_key = f"mask_{idx}"
+                    if m_key in form and not isinstance(form[m_key], list) and getattr(form[m_key], "file", None):
+                        m_path = temp_dir / f"mask_{idx}.png"
+                        m_header = write_uploaded_file(form[m_key], m_path, MAX_LIVE_OVERLAY_BYTES, "拼图圆角遮罩")
+                        if not m_header.startswith(b"\x89PNG\r\n\x1a\n"):
+                            raise ValueError("拼图圆角遮罩不是有效 PNG。")
+                        mask_input_idx = input_cursor
+                        input_cursor += 1
+                        command.extend(["-loop", "1", "-i", str(m_path)])
+
+                    c_spd = "" if abs(eff_speed - 1.0) < 1e-4 else f"setpts=PTS/{eff_speed:.6f},"
+                    pad_dur = max(0.0, target_duration - (clip_span / eff_speed) + 0.25)
+                    tpad_part = f",tpad=stop_mode=clone:stop_duration={pad_dur:.3f}" if pad_dur > 0.02 else ""
+                    if all(k in cell_spec for k in ("crop_x", "crop_y", "crop_width", "crop_height")) and cell_spec.get("crop_width"):
+                        cx = parse_float(cell_spec["crop_x"], "裁剪 X", 0, 1)
+                        cy = parse_float(cell_spec["crop_y"], "裁剪 Y", 0, 1)
+                        cw = parse_float(cell_spec["crop_width"], "裁剪宽", 0.01, 1)
+                        ch = parse_float(cell_spec["crop_height"], "裁剪高", 0.01, 1)
+                        cell_vf = (
+                            f"crop=iw*{cw:.8f}:ih*{ch:.8f}:iw*{cx:.8f}:ih*{cy:.8f},"
+                            f"scale={ww}:{wh}:flags=lanczos,{c_spd}fps={{FPS}},setsar=1{tpad_part}"
+                        )
+                    else:
+                        fx = parse_float(cell_spec.get("focus_x", 50), "焦点 X", 0, 100)
+                        fy = parse_float(cell_spec.get("focus_y", 50), "焦点 Y", 0, 100)
+                        cell_vf = (
+                            f"scale={ww}:{wh}:force_original_aspect_ratio=increase:flags=lanczos,"
+                            f"crop={ww}:{wh}:(iw-{ww})*{fx / 100:.6f}:(ih-{wh})*{fy / 100:.6f},"
+                            f"{c_spd}fps={{FPS}},setsar=1{tpad_part}"
+                        )
+
+                    if mask_input_idx is not None:
+                        filter_parts.append(f"[{vid_input_idx}:v]{cell_vf},format=rgba[raw{idx}]")
+                        filter_parts.append(f"[{mask_input_idx}:v]scale={ww}:{wh}:flags=lanczos,format=gray[msk{idx}]")
+                        filter_parts.append(f"[raw{idx}][msk{idx}]alphamerge[cell{idx}]")
+                    else:
+                        filter_parts.append(f"[{vid_input_idx}:v]{cell_vf},format=rgba[cell{idx}]")
+                    filter_parts.append(f"[bg{idx}][cell{idx}]overlay={wx}:{wy}:format=auto[bg{idx + 1}]")
+
+                last_label = f"bg{len(parsed_cells)}"
+                if overlay_path is not None:
+                    ov_idx = input_cursor
+                    input_cursor += 1
+                    command.extend(["-loop", "1", "-i", str(overlay_path)])
+                    filter_parts.append(f"[{ov_idx}:v]scale=1080:1440:flags=lanczos,format=rgba[topov]")
+                    filter_parts.append(f"[{last_label}][topov]overlay=0:0:format=auto,fps={{FPS}},format=yuv420p[outv]")
+                else:
+                    filter_parts.append(f"[{last_label}]fps={{FPS}},format=yuv420p[outv]")
+
+                filter_graph = ";".join(filter_parts).replace("{FPS}", f"{output_fps:.6f}")
+                if speed != 1 or not primary_cell_normal_speed:
+                    keep_sound = False
+                command.extend(["-filter_complex", filter_graph, "-map", "[outv]"])
+                command.extend(["-map", "1:a?"] if keep_sound else ["-an"])
             else:
-                base_filter = (
-                    f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={output_width}:{output_height}:(iw-{output_width})*{focus_x / 100:.6f}:"
-                    f"(ih-{output_height})*{focus_y / 100:.6f},{speed_filter}fps={output_fps:.6f},setsar=1"
+                temporary_source = temp_dir / "source.upload"
+                header = write_uploaded_file(
+                    video_field,
+                    temporary_source,
+                    MAX_LIVE_PHOTO_REQUEST_BYTES,
+                    "视频",
                 )
-            command = [
-                command_path("ffmpeg"),
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-ss",
-                f"{start:.3f}",
-                "-i",
-                str(source_path),
-            ]
-            if page_path and well_geometry:
-                well_x, well_y, well_width, well_height = well_geometry
-                command.extend(["-loop", "1", "-i", str(page_path)])
-                if mask_path:
-                    command.extend(["-loop", "1", "-i", str(mask_path)])
-                    page_filter = (
-                        f"[0:v]{base_filter},format=rgba[well];"
-                        f"[2:v]scale={well_width}:{well_height}:flags=lanczos,format=gray[mask];"
-                        "[well][mask]alphamerge[rounded];"
-                        "[1:v]scale=1080:1440:flags=lanczos,format=rgba[page];"
-                        f"[page][rounded]overlay={well_x}:{well_y}:format=auto,fps={output_fps:.6f},format=yuv420p[outv]"
+                source_extension = validate_video_header(header)
+                source_path = temporary_source.with_suffix(source_extension)
+                temporary_source.rename(source_path)
+
+                page_path: Path | None = None
+                mask_path: Path | None = None
+                well_geometry: tuple[int, int, int, int] | None = None
+                if "page" in form:
+                    page_field = form["page"]
+                    if not isinstance(page_field, list) and getattr(page_field, "file", None):
+                        page_path = temp_dir / "page.png"
+                        page_header = write_uploaded_file(
+                            page_field,
+                            page_path,
+                            MAX_LIVE_OVERLAY_BYTES,
+                            "卡片页面",
+                        )
+                        if not page_header.startswith(b"\x89PNG\r\n\x1a\n"):
+                            raise ValueError("卡片页面不是有效 PNG。")
+                        well_x = round(parse_float(form.getfirst("well_x", "0"), "实况横向位置", 0, 1080))
+                        well_y = round(parse_float(form.getfirst("well_y", "0"), "实况纵向位置", 0, 1440))
+                        well_width = round(parse_float(form.getfirst("well_width", "1080"), "实况宽度", 40, 1080))
+                        well_height = round(parse_float(form.getfirst("well_height", "1440"), "实况高度", 40, 1440))
+                        if well_x + well_width > 1080 or well_y + well_height > 1440:
+                            raise ValueError("实况素材超出卡片页面，请返回编辑器调整尺寸。")
+                        well_geometry = (well_x, well_y, well_width, well_height)
+                        if "mask" in form:
+                            mask_field = form["mask"]
+                            if not isinstance(mask_field, list) and getattr(mask_field, "file", None):
+                                mask_path = temp_dir / "mask.png"
+                                mask_header = write_uploaded_file(
+                                    mask_field,
+                                    mask_path,
+                                    MAX_LIVE_OVERLAY_BYTES,
+                                    "实况圆角遮罩",
+                                )
+                                if not mask_header.startswith(b"\x89PNG\r\n\x1a\n"):
+                                    raise ValueError("实况圆角遮罩不是有效 PNG。")
+
+                media = probe_video(source_path)
+                raw_single_end = form.getfirst("end")
+                has_explicit_end = raw_single_end not in (None, "")
+                source_span = target_duration * speed
+                output_fps = min(LIVE_PHOTO_MAX_FPS, float(media["fps"]))
+                if has_explicit_end:
+                    single_end = min(float(media["duration"]), parse_float(raw_single_end, "结束时间", start + 0.05, 1805))
+                    clip_span = max(0.05, single_end - start)
+                    effective_speed = (clip_span / target_duration) if clip_span > source_span + 0.05 else speed
+                else:
+                    single_end = None
+                    effective_speed = speed
+                    if start + source_span > media["duration"] + 0.35:
+                        raise ValueError(
+                            f"所选片段需要 {source_span:g} 秒素材，但视频从当前起点只剩 "
+                            f"{max(0, media['duration'] - start):.2f} 秒。"
+                        )
+                    clip_span = min(source_span, max(0.05, float(media["duration"]) - start))
+
+                speed_filter = "" if abs(effective_speed - 1.0) < 1e-4 else f"setpts=PTS/{effective_speed:.6f},"
+                if abs(effective_speed - 1.0) > 0.02:
+                    keep_sound = False
+                pad_dur = max(0.0, target_duration - (clip_span / effective_speed) + 0.25)
+                tpad_suffix = f",tpad=stop_mode=clone:stop_duration={pad_dur:.3f}" if pad_dur > 0.02 else ""
+                output_width = well_geometry[2] if well_geometry else 1080
+                output_height = well_geometry[3] if well_geometry else 1440
+                if crop_values:
+                    crop_x, crop_y, crop_width, crop_height = crop_values
+                    base_filter = (
+                        f"crop=iw*{crop_width:.8f}:ih*{crop_height:.8f}:iw*{crop_x:.8f}:ih*{crop_y:.8f},"
+                        f"scale={output_width}:{output_height}:flags=lanczos,"
+                        f"{speed_filter}fps={output_fps:.6f},setsar=1{tpad_suffix}"
                     )
                 else:
-                    page_filter = (
-                        f"[0:v]{base_filter}[well];[1:v]scale=1080:1440:flags=lanczos,format=rgba[page];"
-                        f"[page][well]overlay={well_x}:{well_y}:format=auto,fps={output_fps:.6f},format=yuv420p[outv]"
+                    base_filter = (
+                        f"scale={output_width}:{output_height}:force_original_aspect_ratio=increase:flags=lanczos,"
+                        f"crop={output_width}:{output_height}:(iw-{output_width})*{focus_x / 100:.6f}:"
+                        f"(ih-{output_height})*{focus_y / 100:.6f},{speed_filter}fps={output_fps:.6f},setsar=1{tpad_suffix}"
                     )
-                command.extend(
-                    [
-                        "-filter_complex",
-                        page_filter,
-                        "-map",
-                        "[outv]",
-                    ]
-                )
-            elif overlay_path:
-                command.extend(["-loop", "1", "-i", str(overlay_path)])
-                command.extend(
-                    [
-                        "-filter_complex",
-                        f"[0:v]{base_filter}[base];[1:v]format=rgba[overlay];"
-                        "[base][overlay]overlay=0:0:format=auto,format=yuv420p[outv]",
-                        "-map",
-                        "[outv]",
-                    ]
-                )
-            else:
-                command.extend(["-vf", base_filter, "-map", "0:v:0"])
-            # 实况默认带声音；用户在编辑器里关掉时整条音轨都不写进成片。
-            command.extend(["-map", "0:a?"] if keep_sound else ["-an"])
+                command = [
+                    command_path("ffmpeg"),
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-ss",
+                    f"{start:.3f}",
+                ]
+                if single_end is not None:
+                    command.extend(["-to", f"{single_end:.3f}"])
+                command.extend(["-i", str(source_path)])
+                if page_path and well_geometry:
+                    well_x, well_y, well_width, well_height = well_geometry
+                    command.extend(["-loop", "1", "-i", str(page_path)])
+                    if mask_path:
+                        command.extend(["-loop", "1", "-i", str(mask_path)])
+                        page_filter = (
+                            f"[0:v]{base_filter},format=rgba[well];"
+                            f"[2:v]scale={well_width}:{well_height}:flags=lanczos,format=gray[mask];"
+                            "[well][mask]alphamerge[rounded];"
+                            "[1:v]scale=1080:1440:flags=lanczos,format=rgba[page];"
+                            f"[page][rounded]overlay={well_x}:{well_y}:format=auto"
+                        )
+                        if overlay_path is not None:
+                            command.extend(["-loop", "1", "-i", str(overlay_path)])
+                            page_filter += f"[tmp];[3:v]scale=1080:1440:flags=lanczos,format=rgba[topov];[tmp][topov]overlay=0:0:format=auto,fps={output_fps:.6f},format=yuv420p[outv]"
+                        else:
+                            page_filter += f",fps={output_fps:.6f},format=yuv420p[outv]"
+                    else:
+                        page_filter = (
+                            f"[0:v]{base_filter}[well];[1:v]scale=1080:1440:flags=lanczos,format=rgba[page];"
+                            f"[page][well]overlay={well_x}:{well_y}:format=auto,fps={output_fps:.6f},format=yuv420p[outv]"
+                        )
+                    command.extend(
+                        [
+                            "-filter_complex",
+                            page_filter,
+                            "-map",
+                            "[outv]",
+                        ]
+                    )
+                elif overlay_path:
+                    command.extend(["-loop", "1", "-i", str(overlay_path)])
+                    command.extend(
+                        [
+                            "-filter_complex",
+                            f"[0:v]{base_filter}[base];[1:v]format=rgba[overlay];"
+                            "[base][overlay]overlay=0:0:format=auto,format=yuv420p[outv]",
+                            "-map",
+                            "[outv]",
+                        ]
+                    )
+                else:
+                    command.extend(["-vf", base_filter, "-map", "0:v:0"])
+                # 实况默认带声音；用户在编辑器里关掉时整条音轨都不写进成片。
+                command.extend(["-map", "0:a?"] if keep_sound else ["-an"])
             command.extend(
                 [
                     "-t",
@@ -1062,6 +1284,421 @@ def sync_wechat_draft(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_IMPORT_FETCH_BYTES = 8 * 1024 * 1024
+MAX_IMPORT_MEDIA_ASSETS = 24
+MAX_IMPORT_TXT_ASSETS = 4
+FEISHU_DOC_PATH_RE = re.compile(r"/(docx|wiki|docs)/([A-Za-z0-9_-]{8,})", re.IGNORECASE)
+
+
+def find_lark_cli_binary() -> str:
+    found = shutil.which("lark-cli")
+    if found:
+        return found
+    for candidate in (
+        Path("~/.npm-global/bin/lark-cli").expanduser(),
+        Path("/opt/homebrew/bin/lark-cli"),
+        Path("/usr/local/bin/lark-cli"),
+        Path("~/.local/bin/lark-cli").expanduser(),
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return ""
+
+
+def import_service_status() -> dict[str, Any]:
+    lark_bin = find_lark_cli_binary()
+    return {
+        "ok": True,
+        "ready": True,
+        "lark_cli": bool(lark_bin),
+        "message": "已连接本机链接导入服务（已检测到 lark-cli，可直接拉取有权限的飞书文档与图片）。"
+        if lark_bin
+        else "已连接本机链接导入服务（支持公开飞书链接、Markdown 链接与网页导入）。",
+    }
+
+
+def validate_public_http_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip()
+    if not url:
+        raise ValueError("请输入要导入的链接。")
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError("只支持 http:// 或 https:// 开头的链接。")
+    if not parsed.hostname:
+        raise ValueError("链接缺少有效的域名。")
+    if parsed.username or parsed.password:
+        raise ValueError("链接不能包含账号密码信息。")
+    host = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise ValueError(f"无法解析链接域名：{host}") from exc
+    if not infos:
+        raise ValueError(f"无法解析链接域名：{host}")
+    for info in infos:
+        addr_str = str(info[4][0]).split("%", 1)[0]
+        ip = ipaddress.ip_address(addr_str)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_unspecified
+            or ip.is_reserved
+        ):
+            raise ValueError("出于安全保护，不允许请求内网或本机地址。")
+    return url
+
+
+class SafePublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_public_http_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def fetch_public_url_bytes(url: str, max_bytes: int = MAX_IMPORT_FETCH_BYTES) -> tuple[bytes, str, str]:
+    safe_url = validate_public_http_url(url)
+    opener = urllib.request.build_opener(SafePublicRedirectHandler())
+    request = urllib.request.Request(
+        safe_url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+            "Accept": "text/markdown,text/plain,text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+        },
+    )
+    try:
+        with opener.open(request, timeout=20) as response:
+            final_url = str(response.geturl() or safe_url)
+            validate_public_http_url(final_url)
+            content_type = str(response.headers.get("Content-Type", "") or "")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = response.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("目标链接内容过大（超过 8MB），请直接导出 Markdown 导入。")
+                chunks.append(chunk)
+            return b"".join(chunks), content_type, final_url
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"链接请求失败（HTTP {exc.code}），请检查链接是否可访问。") from exc
+    except urllib.error.URLError as exc:
+        raise ValueError(f"无法访问该链接：{redact_error(str(exc.reason))}") from exc
+
+
+def is_feishu_doc_url(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if "/page/" in parsed.path.lower():
+        return False
+    if FEISHU_DOC_PATH_RE.search(parsed.path):
+        return True
+    return any(domain in host for domain in ("feishu.cn", "larksuite.com", "larkoffice.com", "feishu.net"))
+
+
+def resolve_lark_ref_attrs(tag_text: str, reference_map: dict[str, Any]) -> dict[str, str]:
+    attrs = {m.group(1).lower(): html_module.unescape(m.group(2)) for m in re.finditer(r'([a-zA-Z0-9_:-]+)\s*=\s*"([^"]*)"', tag_text)}
+    if not isinstance(reference_map, dict):
+        return attrs
+    for candidate_key in ("ref", "src", "token", "href"):
+        ref_val = attrs.get(candidate_key, "")
+        if not ref_val:
+            continue
+        for group_val in reference_map.values():
+            if isinstance(group_val, dict) and ref_val in group_val and isinstance(group_val[ref_val], dict):
+                merged = dict(attrs)
+                for k, v in group_val[ref_val].items():
+                    merged[str(k).lower()] = str(v)
+                return merged
+    return attrs
+
+
+def download_lark_media_as_data_url(lark_bin: str, token: str, temp_dir: Path, index: int, media_type: str = "media") -> tuple[str, str] | None:
+    clean_token = str(token or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,120}", clean_token):
+        return None
+    out_base = temp_dir / f"lark_asset_{index}"
+    cmd = [lark_bin, "docs", "+media-download", "--as", "user", "--token", clean_token, "--output", str(out_base)]
+    if media_type == "whiteboard":
+        cmd.extend(["--type", "whiteboard"])
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+    matches = sorted(temp_dir.glob(f"lark_asset_{index}*"))
+    if proc.returncode != 0 or not matches:
+        return None
+    target = matches[0]
+    if not target.is_file() or target.stat().st_size <= 0 or target.stat().st_size > MAX_IMAGE_BYTES:
+        return None
+    mime, _ = mimetypes.guess_type(str(target))
+    raw = target.read_bytes()
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime = "image/png"
+    elif raw.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif raw.startswith((b"GIF87a", b"GIF89a")):
+        mime = "image/gif"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        mime = "image/webp"
+    if not mime or not mime.startswith("image/"):
+        return None
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{encoded}", target.name
+
+
+def download_lark_txt_attachment(lark_bin: str, token: str, name: str, temp_dir: Path, index: int) -> dict[str, Any] | None:
+    clean_token = str(token or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,120}", clean_token):
+        return None
+    out_path = temp_dir / f"lark_txt_{index}.txt"
+    cmd = [lark_bin, "docs", "+media-download", "--as", "user", "--token", clean_token, "--output", str(out_path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False)
+    if proc.returncode != 0 or not out_path.is_file():
+        return None
+    size = out_path.stat().st_size
+    if size <= 0 or size > 512 * 1024:
+        return None
+    raw_bytes = out_path.read_bytes()
+    text = raw_bytes.decode("utf-8", errors="replace")
+    return {
+        "fileName": name or f"附件-{index + 1}.txt",
+        "byteSize": size,
+        "rawText": text[:20000],
+    }
+
+
+def fetch_feishu_via_lark_cli(url: str, lark_bin: str) -> dict[str, Any]:
+    env = os.environ.copy()
+    extra_paths = ["/opt/homebrew/bin", "/usr/local/bin", str(Path("~/.npm-global/bin").expanduser())]
+    env["PATH"] = ":".join([*extra_paths, env.get("PATH", "")])
+    proc = subprocess.run(
+        [lark_bin, "docs", "+fetch", "--as", "user", "--doc", url, "--doc-format", "xml", "--detail", "full"],
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+        env=env,
+    )
+    stdout = (proc.stdout or "").strip()
+    stderr = (proc.stderr or "").strip()
+    payload: dict[str, Any] = {}
+    if stdout:
+        for candidate in (stdout, stdout.splitlines()[-1]):
+            try:
+                parsed = json.loads(candidate)
+                if isinstance(parsed, dict):
+                    payload = parsed
+                    break
+            except json.JSONDecodeError:
+                continue
+
+    if proc.returncode != 0 or not payload.get("ok"):
+        err_detail = ""
+        if isinstance(payload.get("error"), dict):
+            err_detail = str(payload["error"].get("message") or payload["error"].get("code") or "")
+        elif payload.get("error"):
+            err_detail = str(payload.get("error"))
+        err_text = redact_error(err_detail or stderr or stdout or "lark-cli 读取失败")
+        raise RuntimeError(err_text[:400])
+
+    doc = payload.get("data", {}).get("document", {}) if isinstance(payload.get("data"), dict) else {}
+    content = str(doc.get("content") or "")
+    if not content.strip():
+        raise RuntimeError("飞书文档内容为空。")
+    reference_map = doc.get("reference_map") if isinstance(doc.get("reference_map"), dict) else {}
+
+    title_match = re.search(r"<title[^>]*>([\s\S]*?)</title>", content, flags=re.IGNORECASE)
+    raw_title = re.sub(r"<[^>]+>", "", title_match.group(1)).strip() if title_match else ""
+    title = html_module.unescape(raw_title)
+
+    assets: list[dict[str, str]] = []
+    txt_attachments: list[dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory(prefix="wtp-lark-import-") as tmp_name:
+        temp_dir = Path(tmp_name)
+        img_counter = 0
+        txt_counter = 0
+
+        def replace_img(match: re.Match[str]) -> str:
+            nonlocal img_counter
+            tag_full = match.group(0)
+            attrs = resolve_lark_ref_attrs(tag_full, reference_map)
+            caption = attrs.get("caption") or attrs.get("alt") or attrs.get("name") or "飞书图片"
+            token = attrs.get("token") or attrs.get("src") or ""
+            href = attrs.get("href") or attrs.get("url") or ""
+            if img_counter >= MAX_IMPORT_MEDIA_ASSETS:
+                return tag_full
+            if token and not token.startswith(("http://", "https://", "data:")):
+                downloaded = download_lark_media_as_data_url(lark_bin, token, temp_dir, img_counter, "media")
+                if downloaded:
+                    data_url, filename = downloaded
+                    asset_key = f"feishu_asset_{img_counter}"
+                    img_counter += 1
+                    assets.append({"key": asset_key, "name": attrs.get("name") or filename, "dataUrl": data_url})
+                    return f'<img data-import-asset="{asset_key}" alt="{html_module.escape(caption, quote=True)}" />'
+            if href.startswith("https://"):
+                try:
+                    raw_img, ctype, _ = fetch_public_url_bytes(href, max_bytes=MAX_IMAGE_BYTES)
+                    if ctype.lower().startswith("image/"):
+                        b64 = base64.b64encode(raw_img).decode("ascii")
+                        asset_key = f"feishu_asset_{img_counter}"
+                        img_counter += 1
+                        assets.append({"key": asset_key, "name": caption, "dataUrl": f"data:{ctype.split(';', 1)[0]};base64,{b64}"})
+                        return f'<img data-import-asset="{asset_key}" alt="{html_module.escape(caption, quote=True)}" />'
+                except Exception:
+                    pass
+            return tag_full
+
+        def replace_whiteboard(match: re.Match[str]) -> str:
+            nonlocal img_counter
+            tag_full = match.group(0)
+            attrs = resolve_lark_ref_attrs(tag_full, reference_map)
+            token = attrs.get("token") or attrs.get("src") or ""
+            if token and img_counter < MAX_IMPORT_MEDIA_ASSETS:
+                downloaded = download_lark_media_as_data_url(lark_bin, token, temp_dir, img_counter, "whiteboard")
+                if downloaded:
+                    data_url, filename = downloaded
+                    asset_key = f"feishu_asset_{img_counter}"
+                    img_counter += 1
+                    assets.append({"key": asset_key, "name": filename or "飞书画板.png", "dataUrl": data_url})
+                    return f'<img data-import-asset="{asset_key}" alt="飞书画板" />'
+            return tag_full
+
+        def replace_source(match: re.Match[str]) -> str:
+            nonlocal txt_counter
+            tag_full = match.group(0)
+            attrs = resolve_lark_ref_attrs(tag_full, reference_map)
+            name = attrs.get("name") or attrs.get("title") or ""
+            token = attrs.get("token") or attrs.get("src") or ""
+            if name.lower().endswith((".txt", ".prompt")) and token and txt_counter < MAX_IMPORT_TXT_ASSETS:
+                txt_item = download_lark_txt_attachment(lark_bin, token, name, temp_dir, txt_counter)
+                if txt_item:
+                    txt_key = f"feishu_txt_{txt_counter}"
+                    txt_counter += 1
+                    txt_item["key"] = txt_key
+                    txt_attachments.append(txt_item)
+                    return f'<source data-import-txt="{txt_key}" name="{html_module.escape(name, quote=True)}" />'
+            return tag_full
+
+        content = re.sub(r"<img\b[^>]*/?>", replace_img, content, flags=re.IGNORECASE)
+        content = re.sub(r"<whiteboard\b[^>]*>(?:[\s\S]*?</whiteboard>)?|<whiteboard\b[^>]*/?>", replace_whiteboard, content, flags=re.IGNORECASE)
+        content = re.sub(r"<source\b[^>]*/?>", replace_source, content, flags=re.IGNORECASE)
+
+    return {
+        "ok": True,
+        "provider": "lark-cli",
+        "source_type": "feishu-xml",
+        "title": title,
+        "content": content,
+        "assets": assets,
+        "txt_attachments": txt_attachments,
+    }
+
+
+def extract_feishu_public_ssr_text(html_text: str) -> tuple[str, str] | None:
+    """Attempt to extract title + structured blocks if a public Feishu page embeds SSR clientVars/DATA."""
+    title_match = re.search(r"<title[^>]*>([\s\S]*?)</title>", html_text, flags=re.IGNORECASE)
+    page_title = html_module.unescape(re.sub(r"\s*[-|–]\s*(飞书云文档|Feishu Docs|Lark Docs).*$", "", title_match.group(1).strip())) if title_match else ""
+    # Detect login wall / empty SPA shell
+    if re.search(r"accounts\.feishu\.cn|passport\.feishu\.cn|passport\.larksuite\.com", html_text) and len(re.sub(r"<[^>]+>", "", html_text).strip()) < 300:
+        return None
+    # Check if SSR block map exists in script tags
+    block_texts: list[str] = []
+    for m in re.finditer(r'"text"\s*:\s*\{\s*"initialAttributedTexts"\s*:\s*\{\s*"text"\s*:\s*\{\s*"0"\s*:\s*"((?:[^"\\]|\\.)*)"', html_text):
+        try:
+            decoded = json.loads(f'"{m.group(1)}"')
+            if decoded.strip():
+                block_texts.append(decoded)
+        except Exception:
+            continue
+    if block_texts:
+        md_lines = [f"# {page_title}\n"] if page_title and (not block_texts or block_texts[0].strip() != page_title.strip()) else []
+        md_lines.extend(block_texts)
+        return page_title, "\n\n".join(md_lines)
+    return None
+
+
+def fetch_import_link(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_url = str(payload.get("url") or "").strip()
+    safe_url = validate_public_http_url(raw_url)
+    parsed = urllib.parse.urlsplit(safe_url)
+    if "/page/" in parsed.path.lower() and any(d in (parsed.hostname or "").lower() for d in ("feishu", "lark", "doubao")):
+        raise ValueError("该链接是飞书妙搭应用页面（/page/），不是飞书云文档；请提供 /docx/ 或 /wiki/ 文档链接。")
+
+    feishu_like = is_feishu_doc_url(safe_url)
+    lark_bin = find_lark_cli_binary()
+    lark_error = ""
+
+    if feishu_like and lark_bin:
+        try:
+            return fetch_feishu_via_lark_cli(safe_url, lark_bin)
+        except Exception as exc:
+            lark_error = str(exc)
+
+    # Fallback: direct public HTTP(S) fetch
+    raw_bytes, content_type, final_url = fetch_public_url_bytes(safe_url)
+    text = raw_bytes.decode("utf-8", errors="replace")
+    lower_ct = content_type.lower()
+    lower_path = urllib.parse.urlsplit(final_url).path.lower()
+
+    if "text/markdown" in lower_ct or "text/x-markdown" in lower_ct or lower_path.endswith((".md", ".markdown")):
+        return {
+            "ok": True,
+            "provider": "http-markdown",
+            "source_type": "markdown",
+            "title": Path(urllib.parse.unquote(lower_path)).stem,
+            "content": text,
+            "assets": [],
+            "txt_attachments": [],
+        }
+
+    if "text/plain" in lower_ct and not text.lstrip().lower().startswith(("<!doctype html", "<html")):
+        return {
+            "ok": True,
+            "provider": "http-text",
+            "source_type": "markdown",
+            "title": Path(urllib.parse.unquote(lower_path)).stem or "导入文本",
+            "content": text,
+            "assets": [],
+            "txt_attachments": [],
+        }
+
+    if feishu_like:
+        ssr = extract_feishu_public_ssr_text(text)
+        if ssr:
+            page_title, md_text = ssr
+            return {
+                "ok": True,
+                "provider": "feishu-public",
+                "source_type": "feishu-markdown",
+                "title": page_title,
+                "content": md_text,
+                "assets": [],
+                "txt_attachments": [],
+            }
+        hint = (
+            f"（本机 lark-cli 返回：{lark_error}；可在终端执行 lark-cli auth login 登录飞书账号后一键直连）"
+            if lark_error
+            else "（飞书文档默认需要登录态加载；也可直接打开飞书页面按 ⌘A → ⌘C 复制全文，切到旁边「Markdown / 飞书粘贴」直接适配！）"
+        )
+        raise ValueError(f"无法匿名直接读取该飞书链接的正文{hint}")
+
+    title_match = re.search(r"<title[^>]*>([\s\S]*?)</title>", text, flags=re.IGNORECASE)
+    page_title = html_module.unescape(re.sub(r"<[^>]+>", "", title_match.group(1)).strip()) if title_match else ""
+    return {
+        "ok": True,
+        "provider": "http-html",
+        "source_type": "html",
+        "title": page_title,
+        "content": text,
+        "base_url": final_url,
+        "assets": [],
+        "txt_attachments": [],
+    }
+
+
 class AppHandler(SimpleHTTPRequestHandler):
     server_version = "WriteThenPublish/1.0"
 
@@ -1087,7 +1724,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         origin = str(self.headers.get("Origin", ""))
         client_ip = str(self.client_address[0])
-        if client_ip not in {"127.0.0.1", "::1"} or not path.startswith("/api/live-photo/") or origin not in ALLOWED_ORIGINS:
+        if client_ip not in {"127.0.0.1", "::1"} or not path.startswith(("/api/live-photo/", "/api/import/")) or origin not in ALLOWED_ORIGINS:
             self.send_error(403, "Local request only")
             return
         self.send_response(204)
@@ -1180,12 +1817,16 @@ main{{max-width:560px;margin:0 auto;padding:28px 20px 48px}}.card{{background:#f
         if path == "/api/live-photo/status":
             self.send_json(200, live_photo_status())
             return
+        if path == "/api/import/status":
+            self.send_json(200, import_service_status())
+            return
         super().do_GET()
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
         if path not in {
             "/api/wechat/drafts",
+            "/api/import/link",
             "/api/live-photo/render",
             "/api/live-photo/reveal",
             "/api/live-photo/airdrop",
@@ -1230,16 +1871,7 @@ main{{max-width:560px;margin:0 auto;padding:28px 20px 48px}}.card{{background:#f
                     self.send_json(409, {"ok": False, "error": "已有实况导出正在处理，请稍后再试。"})
                     return
                 try:
-                    form = cgi.FieldStorage(
-                        fp=self.rfile,
-                        headers=self.headers,
-                        environ={
-                            "REQUEST_METHOD": "POST",
-                            "CONTENT_TYPE": content_type,
-                            "CONTENT_LENGTH": str(length),
-                        },
-                        keep_blank_values=True,
-                    )
+                    form = parse_multipart_form(self.rfile, self.headers, content_type, length)
                     result = render_live_photo(form) if path == "/api/live-photo/render" else prepare_live_photo_batch(form)
                 finally:
                     LIVE_PHOTO_LOCK.release()
@@ -1255,6 +1887,8 @@ main{{max-width:560px;margin:0 auto;padding:28px 20px 48px}}.card{{background:#f
                     result = reveal_live_photo_batch(str(payload.get("batch_id", "")))
                 elif path == "/api/live-photo/batch-airdrop":
                     result = airdrop_live_photo_batch(str(payload.get("batch_id", "")))
+                elif path == "/api/import/link":
+                    result = fetch_import_link(payload)
                 else:
                     result = sync_wechat_draft(payload)
         except subprocess.TimeoutExpired:

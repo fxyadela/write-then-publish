@@ -7056,3 +7056,754 @@ body.onboarding-account-step .site-footer {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== 四宫格视频实况拼图 & TXT 提示词文档展示卡 ===== */
+.live-photo-modal-card.is-grid-mode {
+  width: min(1140px, 100%);
+  height: min(860px, calc(100vh - 32px));
+  max-height: min(860px, calc(100vh - 32px));
+}
+
+.live-photo-modal-card.is-grid-mode .live-photo-layout {
+  grid-template-columns: minmax(340px, 0.92fr) minmax(440px, 1.08fr);
+}
+
+.live-photo-modal-card.is-grid-mode .live-photo-preview-column {
+  align-content: start;
+  overflow: auto;
+  padding: 18px 20px;
+  gap: 10px;
+}
+
+.live-photo-modal-card.is-grid-mode .live-photo-preview {
+  width: min(100%, 420px);
+  aspect-ratio: 16 / 11;
+}
+
+.live-photo-stage-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: min(100%, 460px);
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.live-photo-stage-caption strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.live-photo-stage-caption span {
+  color: #94a3b8;
+  font-size: 11.5px;
+}
+
+.live-photo-grid-overview-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.live-photo-grid-overview-wrap[hidden],
+.live-photo-stage-caption[hidden] {
+  display: none !important;
+}
+
+.live-photo-grid-overview-stage {
+  position: relative;
+  width: min(100%, 460px);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.32);
+}
+
+.live-photo-grid-overview-stage canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: pointer;
+}
+
+.live-photo-grid-batch-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.live-photo-grid-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.live-photo-slot-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.live-photo-slot-card:hover {
+  border-color: var(--ink);
+}
+
+.live-photo-slot-card.is-active {
+  border-color: var(--active-bg);
+  box-shadow: 0 0 0 1px var(--active-bg);
+  background: color-mix(in srgb, var(--active-bg) 7%, var(--paper));
+}
+
+.live-photo-slot-card.is-empty {
+  border-style: dashed;
+}
+
+.live-photo-slot-index {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.live-photo-slot-card.is-empty .live-photo-slot-index {
+  background: var(--line);
+  color: var(--muted);
+}
+
+.live-photo-slot-meta {
+  display: grid;
+  min-width: 0;
+  text-align: left;
+}
+
+.live-photo-slot-meta strong {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-photo-slot-meta small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-photo-slot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-photo-slot-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.live-photo-slot-actions button:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.live-photo-trim-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.live-photo-trim-handle {
+  position: relative;
+  z-index: 2;
+  width: 11px;
+  height: 100%;
+  cursor: ew-resize;
+  display: grid;
+  place-items: center;
+}
+
+.live-photo-trim-handle::after {
+  content: "";
+  width: 3px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.live-photo-trim-numbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.live-photo-trim-numbers label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.live-photo-trim-numbers input[type="number"] {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--control-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.live-photo-trim-match-btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.live-photo-inline-action {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.live-photo-inline-action:hover {
+  border-color: var(--ink);
+}
+
+.live-photo-label-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.live-photo-label-grid[hidden],
+.live-photo-label-single[hidden],
+.live-photo-txt-panel[hidden] {
+  display: none !important;
+}
+
+.live-photo-label-grid label {
+  gap: 4px;
+}
+
+.live-photo-label-grid label > span,
+.live-photo-overall-badge-field > span {
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--muted);
+}
+
+.live-photo-overall-badge-field > span em {
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.live-photo-txt-section {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--soft) 65%, var(--paper));
+}
+
+.live-photo-txt-panel {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.live-photo-txt-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr;
+  gap: 8px;
+}
+
+.live-photo-txt-panel textarea,
+.txt-card-modal-body textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.live-photo-txt-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.live-photo-txt-presets button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.live-photo-txt-presets button:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.txt-card-modal-card {
+  width: min(620px, 100%);
+  max-height: min(820px, calc(100vh - 40px));
+}
+
+.txt-card-modal-body {
+  display: grid;
+  gap: 12px;
+  padding: 20px 22px 22px;
+  overflow: auto;
+}
+
+.txt-card-modal-body label {
+  display: grid;
+  gap: 6px;
+}
+
+.txt-card-modal-body label > span {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.txt-card-modal-body input[type="text"] {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--ink);
+}
+
+.txt-card-preview-stage {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.txt-card-preview-stage canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+/* 卡片预览与导出交接里的多格实况子窗口 */
+.preview-live-cell-well,
+.handoff-live-cell-well,
+.article-live-cell-well {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  background: #0f172a;
+}
+
+.preview-live-cell-well video,
+.handoff-live-cell-well video,
+.article-live-cell-well video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.preview-live-corner-tag {
+  position: absolute;
+  top: 6%;
+  left: 6%;
+  z-index: 2;
+  max-width: 88%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(15, 23, 42, 0.74);
+  color: #fff;
+  font-size: clamp(9px, 1.05vw, 12px);
+  font-weight: 750;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.preview-txt-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+@media (max-width: 860px) {
+  .live-photo-modal-card.is-grid-mode .live-photo-layout {
+    grid-template-columns: 1fr;
+  }
+  .live-photo-grid-slots,
+  .live-photo-label-grid,
+  .live-photo-txt-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== 飞书链接 / Markdown / 自定义格式适配工作台 ===== */
+.feishu-import-modal-card {
+  width: min(860px, 100%);
+  max-height: min(880px, calc(100vh - 32px));
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.feishu-import-modal-card > .import-tab-panel,
+.feishu-import-modal-card > .feishu-adapt-workbench,
+.feishu-import-modal-card > .portable-import-body {
+  min-width: 0;
+}
+
+.feishu-import-modal-card {
+  overflow-y: auto;
+}
+
+.import-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 22px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--soft);
+}
+
+.import-mode-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.import-mode-tabs button svg {
+  width: 15px;
+  height: 15px;
+}
+
+.import-mode-tabs button.active {
+  background: var(--active-bg);
+  color: var(--active-text);
+}
+
+.import-tab-panel {
+  display: grid;
+  gap: 10px;
+  padding: 16px 22px 6px;
+}
+
+.import-tab-panel[hidden],
+.feishu-adapt-workbench[hidden],
+.portable-import-body[hidden] {
+  display: none !important;
+}
+
+.feishu-link-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.feishu-link-bar input {
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.feishu-link-bar button {
+  min-height: 42px;
+  padding: 0 16px;
+  white-space: nowrap;
+}
+
+.feishu-import-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.feishu-import-hint.is-error {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.feishu-import-hint.is-ready {
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.feishu-import-hint code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  font-size: 11.5px;
+}
+
+.feishu-md-file-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  cursor: pointer;
+}
+
+.feishu-md-file-btn input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.feishu-raw-paste-field {
+  display: grid;
+  gap: 6px;
+}
+
+.feishu-raw-paste-field > span {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.feishu-raw-paste-field textarea,
+.feishu-preview-box textarea,
+.feishu-custom-replace-details textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--ink);
+  font-family: "SFMono-Regular", Menlo, Consolas, "PingFang SC", monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.feishu-adapt-workbench {
+  display: grid;
+  gap: 12px;
+  padding: 10px 22px 20px;
+}
+
+.feishu-rules-disclosure {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--soft) 60%, var(--paper));
+  padding: 10px 12px;
+}
+
+.feishu-rules-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.feishu-rules-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.feishu-rules-disclosure > summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feishu-rules-disclosure > summary svg {
+  width: 15px;
+  height: 15px;
+}
+
+.feishu-rules-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.feishu-rules-select-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.feishu-rules-select-grid label {
+  display: grid;
+  gap: 4px;
+}
+
+.feishu-rules-select-grid label > span {
+  font-size: 11.5px;
+  font-weight: 750;
+  color: var(--muted);
+}
+
+.feishu-rules-select-grid select {
+  min-height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.feishu-rules-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 4px 2px;
+}
+
+.feishu-rules-toggles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.feishu-custom-replace-details {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.feishu-custom-replace-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.feishu-preview-box {
+  display: grid;
+  gap: 6px;
+}
+
+.feishu-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.feishu-preview-head strong {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.feishu-preview-head span {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.feishu-import-footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+@media (max-width: 720px) {
+  .import-mode-tabs,
+  .feishu-link-bar,
+  .feishu-rules-select-grid {
+    grid-template-columns: 1fr;
+  }
+}
